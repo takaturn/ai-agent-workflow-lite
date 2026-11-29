@@ -1,0 +1,59 @@
+deny|gh issue create --title t --body-file b.md
+deny|gh -R o/r pr comment 5 --body-file b.md
+deny|gh issue close 3 --comment x
+allow|gh label create x
+deny|gh api repos/o/r/pulls/1/comments/2/replies -F body=@b.md
+deny|echo publication-check.py publish; gh issue create --title t --body-file b.md
+deny|python3 .agents/scripts/publication-check.py prepare --target x -- gh issue create && gh issue create --title t --body x
+deny|GH_TOKEN=x gh pr create --title t --fill
+deny|bash -c "gh issue create --title t --body x"
+allow|python3 .agents/scripts/publication-check.py publish --target x --receipt r -- gh issue create --title t --body-file b.md
+allow|python3 .agents/scripts/publication-check.py prepare --target x --context-reviewed -- gh api repos/o/r/pulls/1/comments/2/replies -F body=@b.md
+allow|gh issue view 104 --json body
+allow|gh api repos/o/r/pulls/1/comments
+allow|grep -rn "gh issue create" .agents
+allow|cat > b.md <<EOF
+allow|git commit -m "gh issue create を直す"
+allow|echo "gh pr comment 5"
+allow|gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}' -f id=PRRT_x
+deny|gh pr review 5 --approve --body x
+allow|gh pr ready 5
+allow|gh issue create --title t
+deny|cd repo\ngh issue create --title t --body x
+deny|gh issue create -F body.md
+deny|gh issue create -Fbody.md
+deny|env gh issue create --body x
+deny|env GH_TOKEN=x gh pr comment 5 -F b.md
+deny|timeout 30 gh issue comment 5 -F b.md
+deny|echo $(gh issue create --body x)
+deny|echo `gh pr comment 5 -b x`
+deny|if true; then gh issue comment 5 -F b.md; fi
+deny|(cd x && gh pr comment 5 -F b.md)
+deny|gh --repo=o/r issue comment 5 -F b.md
+deny|gh issue comment 5 --edit-last -F b.md
+deny|gh issue comment 5 --editor
+deny|gh issue reopen 5 -c x
+deny|gh api repos/o/r/issues/5/comments -F body=@-
+deny|gh api repos/o/r/issues/5/comments -f body=x
+deny|gh api repos/o/r/pulls/5/reviews -F comments[][body]=@b.md
+deny|gh api graphql -f query='mutation{addComment(input:{subjectId:"x",body:"y"}){clientMutationId}}'
+deny|gh api repos/o/r/issues -X POST --input -
+ask|ls | xargs gh issue comment 5 -F
+deny|gh pr review 5 --comment -F b.md
+allow|cat > b.md <<'EOF'\ndon't stop\nEOF
+allow|cat > b.md <<'EOF'\ngh issue create --body x\nEOF
+allow|gh pr merge 5 --squash --body x
+allow|gh issue close 5
+allow|gh pr view 5 --comments
+allow|bash -c "gh issue create --title t"
+deny|bash -lc "gh issue comment 5 -F b.md"
+deny|bash <<'EOF'\ngh issue comment 5 -F b.md\nEOF
+deny|bash <<< "gh pr comment 5 -F b.md"
+allow|bash <<< "gh pr view 5"
+deny|gh issue new --title t -F b.md
+deny|gh pr new --title t -F b.md
+allow|git commit -m 'use `gh issue create -F b.md` here'
+deny|git commit -m "use `gh issue create -F b.md` here"
+allow|gh api graphql -f query='\n  mutation($id: ID!) {\n    resolveReviewThread(input: {threadId: $id}) {\n      thread { id isResolved }\n    }\n  }' -f id=PRRT_x
+deny|gh api graphql -f query='# note\nmutation{addComment(input:{subjectId:"x",body:"y"}){clientMutationId}}'
+deny|gh api graphql -F query=@q.graphql

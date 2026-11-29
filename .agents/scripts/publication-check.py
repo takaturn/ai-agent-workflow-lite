@@ -10,6 +10,9 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lintgate  # noqa: E402
+
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -168,6 +171,9 @@ def main():
     parser.add_argument('--context-reviewed', action='store_true',
                         help='Root attests contextual review of all inputs and command')
     parser.add_argument('--receipt')
+    parser.add_argument('--lint-skip', help='npx-failed|textlint-error, only after prepare observed it')
+    parser.add_argument('--lint-reviewed', help='value printed with the textlint findings')
+    parser.add_argument('--lint-base', help='previous body; findings on its unchanged lines are ignored')
     # Separate command explicitly, so gate options cannot be confused with CLI args.
     argv = sys.argv[1:]
     if '--' not in argv:
@@ -184,8 +190,10 @@ def main():
             if not args.context_reviewed:
                 raise ValueError('contextual review attestation required')
             scan(payloads)
+            inputs = {f['path']: data for f, data in zip(identity['files'], payloads)}
+            lint = lintgate.check(args, command, inputs, directory)
             record = {'version': 1, 'identity': identity, 'context_reviewed': True,
-                      'scan': 'gitleaks built-in rules passed',
+                      'scan': 'gitleaks built-in rules passed', 'lint': lint,
                       'at': datetime.now(timezone.utc).isoformat()}
             fd, path = tempfile.mkstemp(prefix='receipt-', suffix='.json', dir=directory)
             with os.fdopen(fd, 'w') as stream:
@@ -204,7 +212,9 @@ def main():
                 if (record.get('version') != 1 or record.get('identity') != identity or
                         record.get('context_reviewed') is not True or
                         record.get('scan') != 'gitleaks built-in rules passed' or
-                        record.get('attempted')):
+                        record.get('attempted') or
+                        not lintgate.verify(record.get('lint'), command,
+                            {f['path']: data for f, data in zip(identity['files'], payloads)})):
                     raise ValueError('missing, changed or consumed verification; publication blocked')
                 # Repeat automated scan immediately before the attempt. Persist
                 # consumption first: failures never silently authorize retries.
@@ -218,6 +228,10 @@ def main():
                 if check_policy(args.policy_root) != policy:
                     raise ValueError('policy changed before dispatch')
                 return subprocess.run(command, check=False).returncode
+    except lintgate.LintBlocked as error:
+        # Fixed text with line numbers and rule names only, never body text.
+        print('publication-check: ' + str(error) + '; publication blocked', file=sys.stderr)
+        return 3
     except (OSError, ValueError, subprocess.SubprocessError):
         # Exceptions may contain secret command arguments or scanner output.
         print('publication-check: verification failed; publication blocked', file=sys.stderr)

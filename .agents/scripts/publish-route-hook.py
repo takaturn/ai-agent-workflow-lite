@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Claude Code PreToolUse hook for Bash (Issue #106, D4, D9, D10).
+
+Denies gh writes that carry body text unless they run through
+publication-check.py, and asks when the command form cannot be read.
+Cooperative only: deliberate bypasses and non-Bash tools are out of scope.
+"""
+import json
+from pathlib import Path
+import re
+import shlex
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pubtext import Blocked, classify  # noqa: E402
+
+WRAPPERS = {'env', 'command', 'time', 'nohup', 'exec', 'sudo', 'timeout', 'nice', 'stdbuf'}
+SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh'}
+OPAQUE = {'xargs', 'eval', 'source', '.', 'parallel'}
+KEYWORDS = {'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', 'time'}
+PUNCT = ';&|(){}'
+HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+GH_WORD = re.compile(r'(^|[\s;&|(`])gh\s')
+REASON = 'gh writes that carry body text must run through publication-check.py prepare/publish'
+ORDER = {None: 0, 'ask': 1, 'deny': 2}
+
+
+def worse(a, b):
+    return a if ORDER[a] >= ORDER[b] else b
+
+
+def heredocs(command):
+    """Split out heredoc bodies; return (command without bodies, [(line head, body)])."""
+    lines, kept, bodies, i = command.split('\n'), [], [], 0
+    while i < len(lines):
+        line = lines[i]
+        kept.append(line)
+        i += 1
+        for match in HEREDOC.finditer(line):
+            if line[max(0, match.start()-1):match.start()] == '<' or line[match.end()-1:match.end()+1] == '<<':
+                continue  # part of <<<
+            tag, strip = match.group(3), match.group(1) == '-'
+            body = []
+            while i < len(lines) and (lines[i].lstrip('\t') if strip else lines[i]) != tag:
+                body.append(lines[i])
+                i += 1
+            i += 1  # the terminator
+            bodies.append((line[:match.start()], '\n'.join(body)))
+    return '\n'.join(kept), bodies
+
+
+def substitutions(command):
+    """Contents of $(...) and `...` outside single quotes (one level; nested ones recurse)."""
+    found, i, quote = [], 0, None
+    while i < len(command):
+        ch = command[i]
+        if quote == "'":
+            if ch == "'":
+                quote = None
+        elif ch == '\\':
+            i += 1
+        elif ch == "'" and quote is None:
+            quote = "'"
+        elif ch == '"':
+            quote = None if quote == '"' else '"'
+        elif ch == '`':
+            end = command.find('`', i+1)
+            if end < 0:
+                raise ValueError('unterminated backtick')
+            found.append(command[i+1:end])
+            i = end
+        elif command.startswith('$(', i):
+            depth, j = 1, i+2
+            while j < len(command) and depth:
+                depth += {'(': 1, ')': -1}.get(command[j], 0)
+                j += 1
+            if depth:
+                raise ValueError('unterminated substitution')
+            found.append(command[i+2:j-1])
+            i = j-1
+        i += 1
+    return found
+
+
+def separate_lines(command):
+    """Turn unquoted newlines into ';' so each line is its own command."""
+    out, quote, i = [], None, 0
+    while i < len(command):
+        ch = command[i]
+        if ch == '\\' and quote != "'" and i+1 < len(command):
+            out.append(command[i:i+2])
+            i += 2
+            continue
+        if ch in '\'"' and quote in (None, ch):
+            quote = None if quote else ch
+        out.append(' ; ' if ch == '\n' and quote is None else ch)
+        i += 1
+    return ''.join(out)
+
+
+def segments(command):
+    lexer = shlex.shlex(separate_lines(command), posix=True, punctuation_chars=PUNCT)
+    lexer.whitespace_split = True
+    current = []
+    for token in lexer:
+        if token and set(token) <= set(PUNCT):
+            if current:
+                yield current
+            current = []
+        else:
+            current.append(token)
+    if current:
+        yield current
+
+
+def unwrap(words):
+    while words:
+        head = Path(words[0]).name
+        if head in KEYWORDS or re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*=.*', words[0]):
+            words = words[1:]
+        elif head in WRAPPERS:
+            words = words[1:]
+            while words and (words[0].startswith('-') or re.fullmatch(r'[0-9.]+[smhd]?', words[0]) or
+                             re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*=.*', words[0])):
+                words = words[1:]
+        else:
+            return words
+    return words
+
+
+def shell_script(words):
+    """The -c script of a shell call (-c, -lc, -ec ...), or None."""
+    for i, word in enumerate(words[1:], 1):
+        if word == '--' or not word.startswith('-'):
+            return None
+        if not word.startswith('--') and 'c' in word[1:]:
+            return words[i+1] if i+1 < len(words) else ''
+    return None
+
+
+def is_gate(words):
+    if not Path(words[0]).name.startswith('python'):
+        return False
+    rest = [w for w in words[1:] if not w.startswith('-')]
+    return bool(rest) and Path(rest[0]).name == 'publication-check.py'
+
+
+def decide(command, depth=0):
+    """Return 'deny', 'ask' or None (no decision)."""
+    if depth > 4:
+        return 'ask'
+    worst = None
+    command, docs = heredocs(command)
+    for head, body in docs:
+        if any(Path(w).name in SHELLS for w in head.replace('|', ' ').split()[-3:]):
+            worst = worse(worst, decide(body, depth+1))
+    try:
+        for inner in substitutions(command):
+            worst = worse(worst, decide(inner, depth+1))
+        parts = list(segments(command))
+    except ValueError:
+        return worse(worst, 'ask' if GH_WORD.search(command + ' ') else None)
+    for words in parts:
+        words = unwrap(words)
+        if not words or is_gate(words):
+            continue  # the gate re-checks the gh command after -- itself
+        head = Path(words[0]).name
+        if head in SHELLS:
+            script = shell_script(words)
+            if script is not None:
+                worst = worse(worst, decide(script, depth+1))
+            if '<<<' in words and words.index('<<<')+1 < len(words):
+                worst = worse(worst, decide(words[words.index('<<<')+1], depth+1))
+            continue
+        if head in OPAQUE and any(Path(w).name == 'gh' for w in words):
+            worst = worse(worst, 'ask')
+            continue
+        if head == 'gh':
+            try:
+                if classify(words) is not None:
+                    return 'deny'
+            except Blocked:
+                return 'deny'
+    return worst
+
+
+def main():
+    try:
+        data = json.load(sys.stdin)
+        result = decide(data.get('tool_input', {}).get('command', '')) if data.get('tool_name') == 'Bash' else None
+    except Exception:  # noqa: BLE001 - D10: fail toward a prompt, never silently open
+        result = 'ask'
+    if result:
+        print(json.dumps({'hookSpecificOutput': {
+            'hookEventName': 'PreToolUse', 'permissionDecision': result,
+            'permissionDecisionReason': REASON + ('. Command form not recognised; confirm it.'
+                                                  if result == 'ask' else
+                                                  '. See ai-writing-lint and github-issue-creation.')}}))
+
+
+if __name__ == '__main__':
+    main()

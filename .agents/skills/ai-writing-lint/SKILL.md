@@ -1,11 +1,11 @@
 ---
 name: ai-writing-lint
-description: Root-only advisory check of Japanese text with textlint (preset-ai-writing and preset-ja-technical-writing) before it is committed or published - PR, Issue and comment bodies, review replies, Wiki pages, repository Markdown, code comments and commit messages. Not for child agents. It is not part of publication-check and grants no external access, publish or commit authority.
+description: Root-only textlint check of Japanese text (preset-ai-writing and preset-ja-technical-writing). For Issue and PR bodies, comments and review replies, publication-check.py prepare runs it and blocks until it ran or an observed failure is recorded; Wiki pages, repository Markdown, code comments and commit messages stay advisory before commit. Not for child agents. It grants no publish or commit authority.
 ---
 
 # AI 文章の textlint 検査 — Root のみ
 
-日本語の文章に残りやすい、AI が書いたと分かる型を textlint で見つけて直す。SPEC: Issue #93。
+日本語の文章に残りやすい、AI が書いたと分かる型を textlint で見つけて直す。SPEC: Issue #93、Issue・PR での必須化は Issue #106。
 
 ## 使う場面
 
@@ -14,15 +14,16 @@ description: Root-only advisory check of Japanese text with textlint (preset-ai-
 
 | 種類 | 検査する時点 |
 | --- | --- |
-| PR 本文、Issue 本文、コメント、レビューへの返信 | 公開前チェックの `prepare` の前 |
+| PR 本文、Issue 本文、コメント、レビューへの返信 | 公開前チェックの `prepare` の中（`prepare` が実行する） |
 | Wiki のページ | Wiki の clone で commit する前 |
 | リポジトリの `.md` ファイル（Skill、README、docs など） | commit する前 |
 | コードのコメント | commit する前 |
 | 日本語の commit message | commit する前 |
 
 - 対象にしないものは、ユーザーへの会話の返答、子への task ファイル、英語の文章（日本語の混じらない英語の行）、Issue や PR のタイトルとする。
-- この検査は文章の質を上げるための助言で、公開前チェック（`publication-check.py` と Gitleaks）の一部ではない。検査を省いても、検査で指摘が出ても、commit と `prepare`／`publish` の条件は変わらない。
-- この Skill を読んでも、外部へのアクセス、commit、公開の権限は増えない。
+- Issue・PR の本文とコメント、レビューへの返信では、`prepare` が textlint を実行する。検査が動いたか、動かなかった理由が記録されるまで公開を止める（下の「Issue・PR での手順」）。指摘が0件になることは求めない。
+- それ以外（Wiki、リポジトリの `.md`、コードのコメント、commit message）の検査は助言で、省いても指摘が出ても commit の条件は変わらない。
+- この Skill を読んでも、commit と公開の権限は増えない。`prepare` の中の npx 実行だけは前もって承認済みとする（AGENTS.md）。
 
 ## 子のエージェントとの関係
 
@@ -37,9 +38,18 @@ Writer が書いた日本語は、Root が Writer の差分を取り込んだあ
 - `preset-ja-technical-writing` を有効にする。
 - `@textlint-ja/preset-ai-writing` を有効にし、`ai-tech-writing-guideline` を `severity: "info"` にする。
 
-このファイルは保護対象ではないので、有効にするルールの組をここにも記録する。ルールの調整はしない。
+このファイルは保護対象（`publication-policy.json`）とし、有効にするルールの組をここにも記録する。ルールの調整はしない。
 
-## コマンド
+## Issue・PR での手順
+
+1. 本文をファイルに書き、`--body-file <f>`（`gh api` では `-F body=@<f>`）で渡し、そのファイルを `--file` に含める。レビューへの返信も同じとする。
+2. `prepare --context-reviewed` を実行する。exit 3 は lint の段階で止まったことを示す。
+3. 「行:ルール名」の一覧が出たら、下の「指摘の扱い」で1件ずつ決める。直したら `prepare` をやり直す。対象外にする指摘だけが残ったら、一覧に添えて出た8桁の値を `--lint-reviewed <値>` に付けて `prepare` をやり直す。値は本文と指摘から決まるので、本文を変えたら値も変わる。
+4. `npx-failed` か `textlint-error` で止まったら、原因（ネットワーク、設定）を直せるか確かめる。直せなければ、同じ本文のまま10分以内に `--lint-skip <区分>` を付けてやり直し、省いたことと原因を報告に書く。
+5. 既存の本文の書き直しでは、古い本文をファイルに書いて `--lint-base <f>` に渡す。古い本文と同じ行（チェックボックスの状態は無視）の指摘は扱わない。
+6. `publish` には、`prepare` と同じ引数（lint の引数を含む）を渡す。
+
+## コマンド（Issue・PR 以外）
 
 ```bash
 cd <作業ディレクトリ>
@@ -52,7 +62,7 @@ npm_config_ignore_scripts=true npx -y -p textlint@15.8.0 -p @textlint-ja/textlin
 4. 直接指定する3つのバージョンは固定する。上げるときは、この Skill を変える PR で行う。
 5. 推移的な依存は固定されない。これは受け入れたリスクで、安全とはいえない。
 6. `npm_config_ignore_scripts=true` で、取得したパッケージのインストール時のスクリプトを止める。
-7. 実行には npm registry からの取得が要り、取得したコードをローカルで動かす。これは外部へのアクセスなので、`AGENTS.md` の承認の規定（外部アクセスには承認が要る）のとおり、承認を得てから実行する。承認の範囲はユーザーが決め、この Skill は定めない。
+7. 実行には npm registry からの取得が要り、取得したコードをローカルで動かす。これは外部へのアクセスなので、`AGENTS.md` の承認の規定（外部アクセスには承認が要る）のとおり、承認を得てから実行する。承認の範囲はユーザーが決め、この Skill は定めない。`prepare` の中の実行は、この項の例外として前もって承認済みとする。
 8. 承認を求めるときは、コマンド、3つのバージョン、コードを取得してローカルで動かすことを1行で示す。キャッシュがあって取得が起きない実行にも承認が要るかは、ユーザーが承認の範囲として決める。
 
 ## 何を検査するか
@@ -61,9 +71,9 @@ npm_config_ignore_scripts=true npx -y -p textlint@15.8.0 -p @textlint-ja/textlin
 
 | 種類 | 写しの作り方 | 扱う指摘 |
 | --- | --- | --- |
-| Issue 本文、PR 本文、コメント（新しく書くもの） | `--body-file` に渡すファイルを写し、`cmp` で同じことを確かめる | すべて |
-| 既存の Issue 本文、PR 本文の書き直し | 新しい本文を写す | 古い本文との `diff -U0` の `+` 側の行の指摘だけ。チェックボックスの切り替えだけの変更は検査しない |
-| レビューへの返信 | 返信の文を先にファイルへ書いて写す。送り方は `address-pr-feedback/SKILL.md` の返信の手順のまま変えない。送る直前に、コマンドの中の文字列がそのファイルの内容と同じことを Root が見比べる（機械では確かめない） | すべて |
+| Issue 本文、PR 本文、コメント（新しく書くもの） | `prepare` が `--body-file` のファイルを読む | すべて |
+| 既存の Issue 本文、PR 本文の書き直し | `prepare` が新しい本文を読む | `--lint-base` の古い本文にない行の指摘だけ |
+| レビューへの返信 | 返信をファイルに書き、`-F body=@<f>` で `publication-check` を通す（`address-pr-feedback/SKILL.md`） | すべて |
 | リポジトリの `.md` | 変えたファイルを丸ごと写す（行番号を変えない） | `git diff -U0 HEAD -- <ファイル>` の `+` 側の行の指摘だけ。Git がまだ追跡していないファイルはすべて |
 | Wiki のページ | 同じく丸ごと写す | Wiki の clone での `git diff -U0 HEAD -- <ファイル>` の `+` 側の行の指摘だけ。新しいページはすべて |
 | コードのコメント | 下の「コメントの取り出し方」のとおり | すべて |
@@ -85,7 +95,7 @@ npm_config_ignore_scripts=true npx -y -p textlint@15.8.0 -p @textlint-ja/textlin
 
 1. 検査は表の時点の前に行う。指摘を直したら検査をやり直す。
 2. commit のあとで直して検査をやり直すときは、差分の基準を `HEAD` にしない。基準は直す前の commit の親（`--amend` なら `HEAD~1`）か `<remote-base>` にし、元の変更行を落とさない。
-3. `prepare` のあとで本文を変えたら、検査と `prepare` の両方をやり直す。検査記録は1回しか使えない（`github-issue-creation/SKILL.md` の検査記録の項）。
+3. `prepare` のあとで本文を変えたら、`prepare` をやり直す（検査もそこでやり直される）。検査記録は1回しか使えない（`github-issue-creation/SKILL.md` の検査記録の項）。
 4. Wiki とリポジトリでは、commit のあとに `prepare` する（`wiki-knowledge/SKILL.md` の「公開の手順」）。commit を直したら、直した内容で検査をやり直す。
 
 ## 指摘の扱い
@@ -109,11 +119,11 @@ textlint の指摘は Reviewer の指摘ではない。`review-findings` は読�
 | --- | --- |
 | 指摘が出た | exit 0 で、`textlint-result.json` に、扱う指摘のうち `ai-tech-writing-guideline` 以外の項目がある |
 | 指摘が出なかった | exit 0 で、上の項目がない |
-| 検査が動かなかった | 承認がない、または npx がパッケージの取得に失敗した（`npm error` を出して止まり、textlint が起動していない） |
-| textlint が異常終了した | 上の行に当たらず、exit が 0 以外、または `textlint-result.json` がない・JSON として読めない |
+| 検査が動かなかった | 承認がない、または npx がパッケージの取得に失敗した（`npm error` を出して止まり、textlint が起動していない）。`prepare` では `npx-failed` |
+| textlint が異常終了した | 上の行に当たらず、exit が 0 以外、または `textlint-result.json` がない・JSON として読めない。`prepare` では、結果がないときは `npx-failed`、読めないときは `textlint-error` |
 
 - `-f json -o` を付けると、指摘があっても exit 0 になる。付けないと、指摘ありも設定の誤りも exit 1 になり、区別できない。
-- 検査が動かなかったときと textlint が異常終了したときは、検査を省いて作業を止めない。どちらの場合も、省いたことと原因を報告に書く。異常終了の原因（設定の誤りなど）を直せたら、検査をやり直す。
+- 検査が動かなかったときと textlint が異常終了したときは、検査を省いて作業を止めない。Issue・PR では `--lint-skip` で記録する。どちらの場合も、省いたことと原因を報告に書く。異常終了の原因（設定の誤りなど）を直せたら、検査をやり直す。
 - 指摘が0件でも、文章の質を確かめたとは報告しない。
 
 ## 境界の事例
@@ -132,8 +142,8 @@ textlint の指摘は Reviewer の指摘ではない。`review-findings` は読�
 | 既存の `.md` で、変えていない行にだけ指摘が出る | 扱わない（`+` 側の行ではない） |
 | 変えた行から始まり、変えていない行へ続く指摘 | 開始行が `+` 側にあるので扱う |
 | 変えていない行から始まり、変えた行へ続く指摘 | 開始行が `+` 側にないので扱わない |
-| 既存の Issue 本文で、チェックボックスだけを切り替える | 検査しない |
+| 既存の Issue 本文で、チェックボックスだけを切り替える | `--lint-base` に古い本文を渡し、指摘を扱わない |
 | Writer が書いた日本語の `.md` | Root が差分を取り込んだあと、自分の commit の前に検査する。子の成果の受け入れの判断には使わない |
 | 英語だけの行に出た指摘（`AGENTS.md` の英語の行の `sentence-length` など） | 扱わない |
-| 承認がない、または npx が `npm error` で取得に失敗した | 「検査が動かなかった」。省いたことと原因を報告に書き、作業は止めない |
+| 承認がない、または npx が `npm error` で取得に失敗した | 「検査が動かなかった」。省いたことと原因を報告に書き、作業は止めない。Issue・PR では `--lint-skip npx-failed` で記録する |
 | 設定ファイルが壊れていて exit 1、または `textlint-result.json` がない | 「textlint が異常終了した」。省いたことと原因を報告に書く。原因を直せたらやり直す |

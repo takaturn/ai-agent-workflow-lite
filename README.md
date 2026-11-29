@@ -249,6 +249,25 @@ pushは同様に `--git-range origin/main..HEAD` と送信する正確なrefspec
 
 raw CLIによる迂回、対象の列挙漏れ、確認後に別プロセスが入力を変更する競合、外部サービス側で生成されるログは自動保護しません。対象を固定し、単一Rootで操作し、送信後に実対象を読み戻します。自動検出0件を「秘匿情報なし」の保証にしません。モデルなしの動作検証は `python3 tests/test-publication-check.py` です。
 
+#### Issue・PR の本文とコメントの textlint（Issue #106）
+
+`prepare` は、公開するコマンドの引数から本文のファイルを読み取り、gitleaks の検査のあとに textlint を実行します。本文の判定は `.agents/scripts/pubtext.py` にまとめ、`prepare`・`publish` と Claude Code の PreToolUse hook（`.agents/scripts/publish-route-hook.py`）が同じものを使います。
+
+- 対象: `gh issue|pr create|new|edit|comment` と `pr review` の `--body-file`／`-F`、`close`・`reopen` の `--comment`、`gh api` の `-F <名前>=@<file>`（名前が `body` で終わるか `[body]` を含むもの）。本文のファイルは `--file` に含めます。
+- 止めるもの（exit 3）: 引数に直接書いた本文（`-b`、`-f body=`）、標準入力、`--editor`・`--web`・`--template`・`--fill` の類・`--recover`、`gh api --input`、ファイルから読む GraphQL と `resolveReviewThread` 以外の mutation、先頭が `gh` でないコマンド（`env gh`、`bash -c 'gh …'`）。
+- 指摘（`ai-tech-writing-guideline` と英語だけの行を除く）があれば、「行:ルール名」の一覧と8桁の値を出して止めます。直して `prepare` をやり直すか、残す指摘を判断したうえで `--lint-reviewed <値>` を付けます。指摘が0件になることは求めません。
+- npx の取得の失敗や時間切れ（100秒）は `npx-failed`、結果が読めないときは `textlint-error` です。同じ本文でその失敗を10分以内に見たあとだけ、`--lint-skip <区分>` で公開できます。
+- `--lint-base <旧本文>` を付けると、旧本文と同じ行（チェックボックスの状態は無視）の指摘を扱わず、その件数を記録します。
+- 検査記録には区分・件数・値・本文のハッシュを残し、`publish` でも本文と照合します。本文と textlint の出力は表示も保存もしません。npx には `GH_TOKEN` などを渡さず、`PATH`・`HOME`・ロケール・`TMPDIR`・`npm_config_*`・プロキシと証明書の変数だけを渡します。
+
+限界:
+
+- 協調的な仕組みで、意図的な迂回は防ぎません。
+- Codex では hook が効きません。Codex のサンドボックスでネットワークが閉じていれば、毎回 `npx-failed` になります。
+- `--lint-reviewed` の値は、止まったときの出力を写せば付けられます。指摘を読んで判断したかまでは確かめません。
+- hook はシェルのすべての書き方を読み解けません。読み解けない形のうち `xargs`・`eval` などと hook 自体の異常は確認画面にします。
+- GitHub の MCP ツールなど、Bash 以外から書き込む経路は対象外です。
+
 
 ### 公開対策の受入範囲と残るリスク
 

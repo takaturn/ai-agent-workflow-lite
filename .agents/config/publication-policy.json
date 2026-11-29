@@ -8,6 +8,10 @@
     ".agents/config/publication-policy.json",
     ".agents/scripts/install-gitleaks-hook.py",
     ".agents/scripts/pre-push-gitleaks.py",
-    ".agents/scripts/publication-check.py"
+    ".agents/scripts/publication-check.py",
+    ".agents/scripts/pubtext.py",
+    ".agents/scripts/lintgate.py",
+    ".agents/scripts/publish-route-hook.py",
+    ".agents/config/textlintrc.json"
   ]
 }

@@ -32,10 +32,10 @@ PRのレビュー指摘を修正する、返信する、スレッドをresolve�
 
 5. 各指摘へ日本語で返信する。
    返信が承認済みの場合だけ投稿する。resolveのみの場合は既存返信を読み戻し、十分な対応説明がなければ投稿へ範囲を広げず、resolveを保留して報告する。
-   修正commit（存在する場合）、変更点、テストと結果、残る制約を短く返信する。インライン返信は `gh api repos/<owner>/<repo>/pulls/<N>/comments/<comment-id>/replies -f body='<返信>'`。返された返信IDを `gh api repos/<owner>/<repo>/pulls/comments/<reply-id>`で読み戻す。同内容の返信が既にあれば重複投稿せず、現状に十分か確認する。完了条件: 各対応済み指摘に検証可能な返信がある。
+   修正commit（存在する場合）、変更点、テストと結果、残る制約を短く返信する。インライン返信は、返信をファイルに書き、`publication-check.py` の `prepare`／`publish` を通して `gh api repos/<owner>/<repo>/pulls/<N>/comments/<comment-id>/replies -F body=@<file>` で送る（`--file` にそのファイルを含める。`-f body=` は `prepare` と hook が止める。lint で止まったときは `ai-writing-lint/SKILL.md` の「Issue・PR での手順」。Issue #106）。返された返信IDを `gh api repos/<owner>/<repo>/pulls/comments/<reply-id>`で読み戻す。同内容の返信が既にあれば重複投稿せず、現状に十分か確認する。完了条件: 各対応済み指摘に検証可能な返信がある。
 
 6. 返信とresolveを別工程として実行する。
-   修正・検証・返信が揃い、resolveが承認されているスレッドだけGraphQL mutationでresolveする。コメントIDをthread IDに代用しない。以下のqueryを `gh api graphql -f query='<query>' -f id='<thread-id>'`で実行する。
+   修正・検証・返信が揃い、resolveが承認されているスレッドだけGraphQL mutationでresolveする。コメントIDをthread IDに代用しない。以下のqueryを `gh api graphql -f query='<query>' -f id='<thread-id>'`で直接実行する（本文を持たないので `publication-check` を通さなくてよい）。
    ```graphql
    mutation($id:ID!) {
      resolveReviewThread(input:{threadId:$id}) {
