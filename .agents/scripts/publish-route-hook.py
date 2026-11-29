@@ -21,6 +21,8 @@ KEYWORDS = {'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', 'time'}
 PUNCT = ';&|(){}'
 HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 GH_WORD = re.compile(r'(^|[\s;&|(`])gh\s')
+GH_WRITE = re.compile(r'\bgh\b.*\b(issue|pr)\s+(create|new|edit|comment|close|reopen|review)\b|\bgh\s+api\b', re.S)
+SHELL_VALUE_OPTS = {'-o', '-O', '+o', '+O', '--rcfile', '--init-file'}
 REASON = 'gh writes that carry body text must run through publication-check.py prepare/publish'
 ORDER = {None: 0, 'ask': 1, 'deny': 2}
 
@@ -39,14 +41,67 @@ def heredocs(command):
         for match in HEREDOC.finditer(line):
             if line[max(0, match.start()-1):match.start()] == '<' or line[match.end()-1:match.end()+1] == '<<':
                 continue  # part of <<<
+            if quoted_at(line, match.start()):
+                continue  # "<<EOF" inside a string is not a heredoc
             tag, strip = match.group(3), match.group(1) == '-'
             body = []
             while i < len(lines) and (lines[i].lstrip('\t') if strip else lines[i]) != tag:
                 body.append(lines[i])
                 i += 1
             i += 1  # the terminator
-            bodies.append((line[:match.start()], '\n'.join(body)))
+            bodies.append((line[:match.start()] + ' ' + line[match.end():], '\n'.join(body)))
     return '\n'.join(kept), bodies
+
+
+def quoted_at(text, position):
+    quote, i = None, 0
+    while i < position:
+        ch = text[i]
+        if ch == '\\' and quote != "'":
+            i += 2
+            continue
+        if ch in '\'"' and quote in (None, ch):
+            quote = None if quote else ch
+        i += 1
+    return quote is not None
+
+
+def mask_substitutions(command):
+    """Replace $(...), ${...} and `...` outside single quotes with a placeholder word.
+
+    Their contents are checked separately; left in place they split shlex segments.
+    """
+    out, i, quote = [], 0, None
+    while i < len(command):
+        ch = command[i]
+        if quote == "'":
+            quote = None if ch == "'" else quote
+        elif ch == '\\':
+            out.append(command[i:i+2])
+            i += 2
+            continue
+        elif ch == "'" and quote is None:
+            quote = "'"
+        elif ch == '"':
+            quote = None if quote == '"' else '"'
+        elif ch == '`' or command.startswith('$(', i) or command.startswith('${', i):
+            if ch == '`':
+                end = command.find('`', i+1)
+            else:
+                pair = {'(': ')', '{': '}'}[command[i+1]]
+                depth, end = 1, i+2
+                while end < len(command) and depth:
+                    depth += {command[i+1]: 1, pair: -1}.get(command[end], 0)
+                    end += 1
+                end -= 1 if not depth else len(command)
+            if end < 0 or end >= len(command):
+                raise ValueError('unterminated substitution')
+            out.append('SUBST')
+            i = end + 1
+            continue
+        out.append(ch)
+        i += 1
+    return ''.join(out)
 
 
 def substitutions(command):
@@ -99,8 +154,9 @@ def separate_lines(command):
 
 
 def segments(command):
-    lexer = shlex.shlex(separate_lines(command), posix=True, punctuation_chars=PUNCT)
+    lexer = shlex.shlex(separate_lines(mask_substitutions(command)), posix=True, punctuation_chars=PUNCT)
     lexer.whitespace_split = True
+    lexer.commenters = ''  # Fix#12 is a word; a real comment only hides text after it
     current = []
     for token in lexer:
         if token and set(token) <= set(PUNCT):
@@ -130,8 +186,15 @@ def unwrap(words):
 
 def shell_script(words):
     """The -c script of a shell call (-c, -lc, -ec ...), or None."""
+    skip = False
     for i, word in enumerate(words[1:], 1):
-        if word == '--' or not word.startswith('-'):
+        if skip:
+            skip = False
+            continue
+        if word in SHELL_VALUE_OPTS:
+            skip = True
+            continue
+        if word == '--' or not word[:1] in '-+':
             return None
         if not word.startswith('--') and 'c' in word[1:]:
             return words[i+1] if i+1 < len(words) else ''
@@ -150,6 +213,7 @@ def decide(command, depth=0):
     if depth > 4:
         return 'ask'
     worst = None
+    command = command.replace('\\\n', '')  # line continuations join words
     command, docs = heredocs(command)
     for head, body in docs:
         if any(Path(w).name in SHELLS for w in head.replace('|', ' ').split()[-3:]):
@@ -169,10 +233,13 @@ def decide(command, depth=0):
             script = shell_script(words)
             if script is not None:
                 worst = worse(worst, decide(script, depth+1))
+            elif any(GH_WRITE.search(w) for w in words[1:]):
+                worst = worse(worst, 'ask')
             if '<<<' in words and words.index('<<<')+1 < len(words):
                 worst = worse(worst, decide(words[words.index('<<<')+1], depth+1))
             continue
-        if head in OPAQUE and any(Path(w).name == 'gh' for w in words):
+        if head in OPAQUE and (any(Path(w).name == 'gh' for w in words) or
+                               any(GH_WRITE.search(w) for w in words)):
             worst = worse(worst, 'ask')
             continue
         if head == 'gh':
@@ -181,6 +248,16 @@ def decide(command, depth=0):
                     return 'deny'
             except Blocked:
                 return 'deny'
+            continue
+        # gh behind an unknown wrapper or option value (sudo -u u gh, find -exec gh).
+        for i, word in enumerate(words[1:], 1):
+            if Path(word).name == 'gh':
+                try:
+                    unclear = classify(words[i:]) is not None
+                except Blocked:
+                    unclear = True
+                if unclear:
+                    worst = worse(worst, 'ask')
     return worst
 
 

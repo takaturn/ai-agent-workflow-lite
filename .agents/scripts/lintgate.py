@@ -143,9 +143,10 @@ def check(args, command, inputs, state):
             raise LintBlocked('--lint-skip is accepted only after prepare observed that failure '
                               'for this body within 10 minutes')
         return {'mode': 'skip', 'reason': args.lint_skip, 'body_sha256': digest}
-    base = set()
+    base, base_sha = set(), None
     if args.lint_base:
-        base = {normalise(line) for line in lines_of(Path(args.lint_base).read_bytes())}
+        raw = Path(args.lint_base).read_bytes()
+        base, base_sha = {normalise(line) for line in lines_of(raw)}, sha(raw)
     config = Path(args.policy_root)/CONFIG
     findings, suppressed = [], 0
     for data in datas:
@@ -164,7 +165,7 @@ def check(args, command, inputs, state):
                 continue
             findings.append(f'{line}:{rule}')
     record = {'mode': 'checked', 'findings': len(findings), 'base_suppressed': suppressed,
-              'body_sha256': digest}
+              'body_sha256': digest, 'lint_base_sha256': base_sha}
     if not findings:
         return record
     token = sha(('\n'.join(findings) + digest).encode())[:8]
@@ -185,4 +186,6 @@ def verify(record, command, inputs):
         return False
     if record.get('mode') == 'skip':
         return record.get('reason') in SKIP_REASONS
-    return record.get('mode') == 'checked' and isinstance(record.get('findings'), int)
+    findings = record.get('findings')
+    return (record.get('mode') == 'checked' and isinstance(findings, int) and
+            (findings == 0 or isinstance(record.get('reviewed'), str)))

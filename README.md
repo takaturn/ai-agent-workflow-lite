@@ -267,6 +267,9 @@ raw CLIによる迂回、対象の列挙漏れ、確認後に別プロセスが�
 - `--lint-reviewed` の値は、止まったときの出力を写せば付けられます。指摘を読んで判断したかまでは確かめません。
 - hook はシェルのすべての書き方を読み解けません。読み解けない形のうち `xargs`・`eval` などと hook 自体の異常は確認画面にします。
 - GitHub の MCP ツールなど、Bash 以外から書き込む経路は対象外です。
+- `gh pr merge` の本文（merge commit の message）、`gh release`・`gh gist`・`gh discussion` は対象外です。
+- npx には小文字の `npm_config_*` だけを渡します。大文字の `NPM_CONFIG_*` でレジストリや証明書を設定している環境や、`.npmrc` がトークンの環境変数を参照する構成では、`npx-failed` になります。
+- `prepare` は最長で、gitleaks（入力ごとに35秒）と textlint（100秒）を足した時間がかかります。Bash ツールの待ち時間は300秒にします。
 
 
 ### 公開対策の受入範囲と残るリスク

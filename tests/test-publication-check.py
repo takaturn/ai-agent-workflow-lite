@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Model-free publication gate tests; all dispatches are local fixture commands."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -344,6 +345,7 @@ class LintGateTest(PublicationTest):
         self.body.write_text('- [x] 日本語 BAD\n日本語\n')
         lint = self.receipt(self.lint('--lint-base', str(base)))[1]
         self.assertEqual((lint['findings'], lint['base_suppressed']), (0, 1))
+        self.assertEqual(lint['lint_base_sha256'], hashlib.sha256(base.read_bytes()).hexdigest())
 
     def test_lines_split_like_textlint(self):
         # str.splitlines() would split at U+2028 and drop line 1 as English-only.
@@ -355,9 +357,10 @@ class LintGateTest(PublicationTest):
     def test_publish_rechecks_the_lint_record(self):
         path, _ = self.receipt(self.lint())
         record = json.loads(Path(path).read_text())
-        record['lint'] = {'mode': 'not-required'}
-        Path(path).write_text(json.dumps(record))
-        self.assertNotEqual(self.invoke('publish', '--receipt', path, command=self.gh).returncode, 0)
+        for lint in ({'mode': 'not-required'}, dict(record['lint'], findings=1)):
+            record['lint'] = lint
+            Path(path).write_text(json.dumps(record))
+            self.assertNotEqual(self.invoke('publish', '--receipt', path, command=self.gh).returncode, 0)
         self.assertFalse(self.marker.exists())
 
     def test_fake_npx_runs_from_any_directory(self):

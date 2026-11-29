@@ -57,3 +57,15 @@ deny|git commit -m "use `gh issue create -F b.md` here"
 allow|gh api graphql -f query='\n  mutation($id: ID!) {\n    resolveReviewThread(input: {threadId: $id}) {\n      thread { id isResolved }\n    }\n  }' -f id=PRRT_x
 deny|gh api graphql -f query='# note\nmutation{addComment(input:{subjectId:"x",body:"y"}){clientMutationId}}'
 deny|gh api graphql -F query=@q.graphql
+deny|gh issue create --title ${T} --body x
+deny|gh issue create --title "$(cat t)" -F b.md
+deny|gh issue create --title Fix#12 -b x
+deny|gh issue \\ncreate -b x
+deny|bash -o pipefail -c "gh issue comment 5 -b x"
+deny|cat <<'EOF' | bash\ngh issue comment 5 -b x\nEOF
+ask|sudo -u u gh issue comment 5 -b x
+ask|find . -name b.md -exec gh issue comment 5 -F {} \;
+ask|xargs sh -c "gh issue comment 5 -b x"
+deny|grep -n "<<EOF" f\ngh issue comment 5 -b x
+allow|command -v gh
+allow|gh pr view 5 --json body --jq .body
