@@ -147,6 +147,8 @@ def check(args, command, inputs, state):
     if args.lint_base:
         raw = Path(args.lint_base).read_bytes()
         base, base_sha = {normalise(line) for line in lines_of(raw)}, sha(raw)
+        if raw in datas:
+            raise LintBlocked('--lint-base must be the previous body, not the body being published')
     config = Path(args.policy_root)/CONFIG
     findings, suppressed = [], 0
     for data in datas:

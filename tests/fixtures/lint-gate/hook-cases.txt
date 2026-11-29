@@ -69,3 +69,12 @@ ask|xargs sh -c "gh issue comment 5 -b x"
 deny|grep -n "<<EOF" f\ngh issue comment 5 -b x
 allow|command -v gh
 allow|gh pr view 5 --json body --jq .body
+allow|echo ${a:-{}
+allow|ls # ${
+ask|gh issue view 5 ${x
+allow|git commit -m "$(cat <<'EOF'\nfix 1) a `gh issue create -b x`\nEOF\n)"
+allow|git commit -m "$(cat <<'EOF'\nbalanced (note) gh pr comment\nEOF\n)"
+deny|gh issue create --body-file b.md # not -b
+allow|gh pr view 5 # don't
+deny|cat <<'EOF' | bash -o pipefail -e\ngh issue comment 5 -b x\nEOF
+ask|bash -c "$(cat s.sh)"

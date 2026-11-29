@@ -54,13 +54,21 @@ def heredocs(command):
 
 
 def quoted_at(text, position):
-    quote, i = None, 0
+    """True when position is inside quotes; "$( ... opens an unquoted command context."""
+    quote, stack, i = None, [], 0
     while i < position:
         ch = text[i]
         if ch == '\\' and quote != "'":
             i += 2
             continue
-        if ch in '\'"' and quote in (None, ch):
+        if quote != "'" and text.startswith('$(', i):
+            stack.append(quote)
+            quote = None
+            i += 2
+            continue
+        if ch == ')' and quote is None and stack:
+            quote = stack.pop()
+        elif ch in '\'"' and quote in (None, ch):
             quote = None if quote else ch
         i += 1
     return quote is not None
@@ -93,8 +101,10 @@ def mask_substitutions(command):
                 while end < len(command) and depth:
                     depth += {command[i+1]: 1, pair: -1}.get(command[end], 0)
                     end += 1
-                end -= 1 if not depth else len(command)
-            if end < 0 or end >= len(command):
+                if depth:
+                    raise ValueError('unterminated substitution')
+                end -= 1
+            if end < 0:
                 raise ValueError('unterminated substitution')
             out.append('SUBST')
             i = end + 1
@@ -145,6 +155,10 @@ def separate_lines(command):
         if ch == '\\' and quote != "'" and i+1 < len(command):
             out.append(command[i:i+2])
             i += 2
+            continue
+        if ch == '#' and quote is None and (i == 0 or command[i-1] in ' \t\n;&|('):
+            while i < len(command) and command[i] != '\n':
+                i += 1  # a comment runs to the end of the line
             continue
         if ch in '\'"' and quote in (None, ch):
             quote = None if quote else ch
@@ -216,7 +230,7 @@ def decide(command, depth=0):
     command = command.replace('\\\n', '')  # line continuations join words
     command, docs = heredocs(command)
     for head, body in docs:
-        if any(Path(w).name in SHELLS for w in head.replace('|', ' ').split()[-3:]):
+        if any(Path(w).name in SHELLS for w in head.replace('|', ' ').split()):
             worst = worse(worst, decide(body, depth+1))
     try:
         for inner in substitutions(command):
@@ -231,7 +245,9 @@ def decide(command, depth=0):
         head = Path(words[0]).name
         if head in SHELLS:
             script = shell_script(words)
-            if script is not None:
+            if script is not None and 'SUBST' in script:
+                worst = worse(worst, 'ask')  # the script is generated at run time
+            elif script is not None:
                 worst = worse(worst, decide(script, depth+1))
             elif any(GH_WRITE.search(w) for w in words[1:]):
                 worst = worse(worst, 'ask')

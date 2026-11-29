@@ -346,6 +346,7 @@ class LintGateTest(PublicationTest):
         lint = self.receipt(self.lint('--lint-base', str(base)))[1]
         self.assertEqual((lint['findings'], lint['base_suppressed']), (0, 1))
         self.assertEqual(lint['lint_base_sha256'], hashlib.sha256(base.read_bytes()).hexdigest())
+        self.assertEqual(self.lint('--lint-base', str(self.body)).returncode, 3)  # the body itself is no base
 
     def test_lines_split_like_textlint(self):
         # str.splitlines() would split at U+2028 and drop line 1 as English-only.
