@@ -23,6 +23,9 @@ FILE = {'-F', '--body-file'}
 INDIRECT = {'-e', '--editor', '-w', '--web', '-T', '--template', '-f', '--fill', '--fill-first',
             '--fill-verbose', '--recover'}
 GLOBAL_WITH_VALUE = {'-R', '--repo'}
+# Without a body flag gh prompts for the text on a terminal (`--help`, and the
+# non-interactive errors of gh 2.89), so the typed text would skip the gate.
+REVIEW_TYPE = {'-a', '--approve', '-r', '--request-changes', '-c', '--comment'}
 API_FIELD = {'-f', '--raw-field', '-F', '--field'}
 # Compared with all whitespace removed, so the multi-line form in Skills passes.
 ALLOWED_GRAPHQL = ('mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{idisResolved}}}',)
@@ -69,7 +72,26 @@ def body_key(key):
 
 
 def mentions_gh(argv):
-    return any(Path(token).name == 'gh' or GH_WORD.search(token) for token in argv)
+    """gh as a program: a bare gh word, or a gh command inside a script argument.
+
+    git never runs an argument as a program, so `git push gh <refspec>` names a remote.
+    """
+    bare = Path(argv[0]).name != 'git'
+    return any((bare and Path(token).name == 'gh') or (token.strip() != 'gh' and GH_WORD.search(token))
+               for token in argv)
+
+
+def prompts_for_body(key, flags):
+    """True when gh would ask for the body on a terminal because no body flag was given."""
+    if key[1] == 'create':
+        return True
+    if key[1] == 'comment':
+        return '--delete-last' not in flags  # deletion only asks for a confirmation
+    if key[1] == 'edit':
+        return not flags - GLOBAL_WITH_VALUE  # no field flag: gh asks which fields to edit
+    if key == ('pr', 'review'):
+        return not flags & REVIEW_TYPE
+    return False  # close and reopen never ask for a comment
 
 
 def classify(argv):
@@ -90,8 +112,9 @@ def classify(argv):
     key = (words[0], ALIASES.get(words[1], words[1])) if len(words) >= 2 else None
     if key not in INLINE:
         return None
-    files = []
+    files, flags = [], set()
     for flag, value in flag_values(argv):
+        flags.add(flag)
         if key == ('pr', 'review') and flag in ('-c', '--comment'):
             continue  # review type, not text
         if flag in INLINE[key]:
@@ -102,6 +125,8 @@ def classify(argv):
             files.append(value)
         elif flag in INDIRECT:
             raise Blocked('editor, browser, template, --fill or --recover body cannot be checked')
+    if not files and not flags & {'-h', '--help'} and prompts_for_body(key, flags):
+        raise Blocked('gh prompts for a body that is not given; write it to a file and pass --body-file')
     return files or None
 
 

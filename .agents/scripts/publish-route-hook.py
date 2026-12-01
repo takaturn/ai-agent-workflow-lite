@@ -183,12 +183,45 @@ def segments(command):
         yield current
 
 
+def split_string(words):
+    """GNU `env -S S` / `--split-string=S` runs S split into words; return (S, rest) or None.
+
+    words are env's arguments. Options end at the first operand; -u/-C take a value.
+    """
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word == '--' or not word.startswith('-') or word == '-':
+            return None
+        if word.startswith('--'):
+            name, eq, value = word.partition('=')
+            if name == '--split-string':
+                return (value, words[i+1:]) if eq else ((words[i+1] if i+1 < len(words) else ''), words[i+2:])
+            i += 2 if name in ('--unset', '--chdir') and not eq else 1
+            continue
+        for j, ch in enumerate(word[1:], 1):
+            if ch in 'SuC':
+                attached = word[j+1:]
+                if ch == 'S':
+                    return (attached, words[i+1:]) if attached else ((words[i+1] if i+1 < len(words) else ''),
+                                                                    words[i+2:])
+                i += 0 if attached else 1  # -u NAME / -C DIR
+                break
+        i += 1
+    return None
+
+
 def unwrap(words):
     while words:
         head = Path(words[0]).name
         if head in KEYWORDS or re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*=.*', words[0]):
             words = words[1:]
         elif head in WRAPPERS:
+            split = split_string(words[1:]) if head == 'env' else None
+            if split is not None:
+                if any(c in split[0] for c in '$\\`') or 'SUBST' in split[0]:
+                    raise ValueError('env -S expands variables and escapes')  # cannot read it statically
+                return unwrap(shlex.split(split[0]) + split[1])
             words = words[1:]
             while words and (words[0].startswith('-') or re.fullmatch(r'[0-9.]+[smhd]?', words[0]) or
                              re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*=.*', words[0])):
@@ -239,7 +272,11 @@ def decide(command, depth=0):
     except ValueError:
         return worse(worst, 'ask' if GH_WORD.search(command + ' ') else None)
     for words in parts:
-        words = unwrap(words)
+        try:
+            words = unwrap(words)
+        except ValueError:
+            worst = worse(worst, 'ask')  # env -S text we cannot split statically
+            continue
         if not words or is_gate(words):
             continue  # the gate re-checks the gh command after -- itself
         head = Path(words[0]).name

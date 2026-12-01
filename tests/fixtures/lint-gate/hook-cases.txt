@@ -18,7 +18,7 @@ allow|echo "gh pr comment 5"
 allow|gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}' -f id=PRRT_x
 deny|gh pr review 5 --approve --body x
 allow|gh pr ready 5
-allow|gh issue create --title t
+deny|gh issue create --title t
 deny|cd repo\ngh issue create --title t --body x
 deny|gh issue create -F body.md
 deny|gh issue create -Fbody.md
@@ -45,7 +45,7 @@ allow|cat > b.md <<'EOF'\ngh issue create --body x\nEOF
 allow|gh pr merge 5 --squash --body x
 allow|gh issue close 5
 allow|gh pr view 5 --comments
-allow|bash -c "gh issue create --title t"
+deny|bash -c "gh issue create --title t"
 deny|bash -lc "gh issue comment 5 -F b.md"
 deny|bash <<'EOF'\ngh issue comment 5 -F b.md\nEOF
 deny|bash <<< "gh pr comment 5 -F b.md"
@@ -78,3 +78,18 @@ deny|gh issue create --body-file b.md # not -b
 allow|gh pr view 5 # don't
 deny|cat <<'EOF' | bash -o pipefail -e\ngh issue comment 5 -b x\nEOF
 ask|bash -c "$(cat s.sh)"
+deny|gh issue comment 5
+deny|gh pr comment 5 --edit-last
+deny|gh pr create --title t --base main
+deny|gh pr review 5
+deny|gh issue edit 5
+allow|gh pr review 5 --approve
+allow|gh issue edit 5 --add-label x
+allow|gh pr comment 5 --delete-last --yes
+allow|git push gh HEAD:feature
+deny|env -S 'gh issue comment 5 -F b.md'
+deny|env -vS'gh pr comment 5 -b x'
+deny|env --split-string='gh issue comment 5 -F b.md'
+deny|env -S 'GH_TOKEN=x gh issue comment 5 -F b.md'
+allow|env -S 'git status'
+ask|env -S '${G} issue comment 5 -F b.md'

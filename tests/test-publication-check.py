@@ -303,7 +303,8 @@ class LintGateTest(PublicationTest):
         self.assertEqual((lint['mode'], lint['findings']), ('checked', 0))
         resolve = ['gh', 'api', 'graphql', '-f', 'query=\n  mutation($id: ID!) {\n    resolveReviewThread('
                    'input: {threadId: $id}) {\n      thread { id isResolved }\n    }\n  }', '-f', 'id=PRRT_x']
-        for command in (['gh', 'label', 'create', 'x'], resolve, ['gh', 'pr', 'review', '5', '-c']):
+        for command in (['gh', 'label', 'create', 'x'], resolve, ['gh', 'pr', 'review', '5', '-c'],
+                        ['git', 'push', 'gh', 'HEAD:x'], ['gh', 'pr', 'comment', '5', '--delete-last', '--yes']):
             self.assertEqual(self.receipt(self.lint(command=command))[1], {'mode': 'not-required'}, command)
         self.assertEqual(self.lint('--lint-skip', 'npx-failed', command=['gh', 'label', 'create', 'x']).returncode, 3)
 
@@ -314,6 +315,9 @@ class LintGateTest(PublicationTest):
         query.write_text('mutation{x}')
         for command in (['gh', 'issue', 'comment', '5', '-b', 'x'], ['gh', 'issue', 'comment', '5', '-F', '-'],
                         ['gh', 'pr', 'create', '--fill'], ['gh', 'issue', 'new', '-b', 'x'],
+                        ['gh', 'issue', 'create', '--title', 't'], ['gh', 'issue', 'comment', '5'],
+                        ['gh', 'pr', 'review', '5'], ['gh', 'pr', 'edit', '5'],
+                        ['env', '-S', 'gh issue comment 5 -F ' + str(self.body)],
                         ['gh', 'issue', 'comment', '5', '-F', str(other)],
                         ['env', 'gh', 'issue', 'comment', '5', '-F', str(self.body)],
                         ['bash', '-c', 'gh issue comment 5 -F ' + str(self.body)],
