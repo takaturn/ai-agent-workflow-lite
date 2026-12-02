@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Model-free publication gate tests; all dispatches are local fixture commands."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -248,6 +249,163 @@ class PublicationTest(unittest.TestCase):
         self.env['PATH'] = str(self.bin)
         self.assertNotEqual(self.invoke('prepare', '--context-reviewed').returncode, 0)
         self.assertFalse(self.marker.exists())
+
+
+FAKE_NPX = Path(__file__).resolve().parent/'fixtures/lint-gate/fake-npx'
+HOOK_CASES = Path(__file__).resolve().parent/'fixtures/lint-gate/hook-cases.txt'
+ROOT = GATE.parents[2]
+
+
+class LintGateTest(PublicationTest):
+    """prepare runs textlint on Issue/PR bodies (Issue #106); npx and gh are local fakes."""
+    def setUp(self):
+        super().setUp()
+        shutil.copy(FAKE_NPX, self.bin/'npx')
+        (self.bin/'gh').write_text('#!/bin/sh\necho sent > "$GH_MARKER"\n')
+        (self.bin/'gh').chmod(0o700)
+        self.env.update(GH_MARKER=str(self.marker), GH_TOKEN='fixture-token', HTTPS_PROXY='http://proxy.invalid')
+        (self.policy.work/'.agents/config/textlintrc.json').write_text('{}\n')
+        self.body.write_text('日本語の本文です。\n')
+        self.gh = ['gh', 'issue', 'comment', '5', '--body-file', str(self.body)]
+
+    def mode(self, value):
+        (self.bin/'fake-mode').write_text(value)
+
+    def lint(self, *extra, command=None):
+        return self.invoke('prepare', '--context-reviewed', *extra, command=command or self.gh)
+
+    def receipt(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        path = result.stdout.strip()
+        return path, json.loads(Path(path).read_text())['lint']
+
+    def test_japanese_body_is_linted_before_publish(self):
+        # red before #106: prepare passed a Japanese body without any lint.
+        self.body.write_text('日本語 BAD の行\nBAD english only line\n日本語 GUIDE\n')
+        result = self.lint()
+        self.assertEqual(result.returncode, 3)
+        self.assertIn('1:sentence-length', result.stderr)
+        self.assertNotIn('2:', result.stderr)  # English-only line
+        self.assertNotIn('guideline', result.stderr)
+        self.assertNotIn('日本語', result.stderr+result.stdout)
+        token = result.stderr.split('--lint-reviewed ')[1][:8]
+        self.assertNotEqual(self.lint('--lint-reviewed', '00000000').returncode, 0)
+        path, lint = self.receipt(self.lint('--lint-reviewed', token))
+        self.assertEqual((lint['mode'], lint['findings'], lint['reviewed']), ('checked', 1, token))
+        env = json.loads((self.bin/'fake-env').read_text())
+        self.assertNotIn('GH_TOKEN', env)
+        self.assertIn('HTTPS_PROXY', env)
+        self.assertEqual(self.invoke('publish', '--receipt', path, command=self.gh).returncode, 0)
+        self.assertTrue(self.marker.exists())
+
+    def test_clean_body_and_bodiless_commands(self):
+        path, lint = self.receipt(self.lint())
+        self.assertEqual((lint['mode'], lint['findings']), ('checked', 0))
+        resolve = ['gh', 'api', 'graphql', '-f', 'query=\n  mutation($id: ID!) {\n    resolveReviewThread('
+                   'input: {threadId: $id}) {\n      thread { id isResolved }\n    }\n  }', '-f', 'id=PRRT_x']
+        for command in (['gh', 'label', 'create', 'x'], resolve, ['gh', 'pr', 'review', '5', '-c'],
+                        ['git', 'push', 'gh', 'HEAD:x'], ['gh', 'pr', 'comment', '5', '--delete-last', '--yes']):
+            self.assertEqual(self.receipt(self.lint(command=command))[1], {'mode': 'not-required'}, command)
+        self.assertEqual(self.lint('--lint-skip', 'npx-failed', command=['gh', 'label', 'create', 'x']).returncode, 3)
+
+    def test_unreadable_or_wrapped_bodies_block(self):
+        other = self.root/'other.md'
+        other.write_text('日本語\n')
+        query = self.root/'q.graphql'
+        query.write_text('mutation{x}')
+        for command in (['gh', 'issue', 'comment', '5', '-b', 'x'], ['gh', 'issue', 'comment', '5', '-F', '-'],
+                        ['gh', 'pr', 'create', '--fill'], ['gh', 'issue', 'new', '-b', 'x'],
+                        ['gh', 'issue', 'create', '--title', 't'], ['gh', 'issue', 'comment', '5'],
+                        ['gh', 'pr', 'review', '5'], ['gh', 'pr', 'edit', '5'],
+                        ['env', '-S', 'gh issue comment 5 -F ' + str(self.body)],
+                        ['gh', 'issue', 'comment', '5', '-F', str(other)],
+                        ['env', 'gh', 'issue', 'comment', '5', '-F', str(self.body)],
+                        ['bash', '-c', 'gh issue comment 5 -F ' + str(self.body)],
+                        ['gh', 'api', 'repos/o/r/issues/5/comments', '-f', 'body=x'],
+                        ['gh', 'api', 'graphql', '-F', 'query=@' + str(query)],
+                        ['gh', 'api', 'graphql', '-f', 'query=# c\nmutation{addComment(input:{}){clientMutationId}}']):
+            result = self.lint(command=command)
+            self.assertEqual(result.returncode, 3, command)
+        self.assertFalse((self.bin/'fake-calls').exists())  # refused before textlint runs
+        self.assertFalse(self.marker.exists())
+
+    def test_failures_allow_only_an_observed_skip(self):
+        self.assertEqual(self.lint('--lint-skip', 'npx-failed').returncode, 3)  # not observed yet
+        for mode, reason in (('npmfail', 'npx-failed'), ('badjson', 'textlint-error')):
+            self.mode(mode)
+            result = self.lint()
+            self.assertEqual(result.returncode, 3, mode)
+            self.assertIn(reason, result.stderr)
+            other = 'npx-failed' if reason == 'textlint-error' else 'textlint-error'
+            self.assertEqual(self.lint('--lint-skip', other).returncode, 3)
+            self.assertEqual(self.lint('--lint-skip', 'not-approved').returncode, 3)
+            self.assertEqual(self.receipt(self.lint('--lint-skip', reason))[1]['reason'], reason)
+        self.body.write_text('別の本文です。\n')
+        self.assertEqual(self.lint('--lint-skip', 'textlint-error').returncode, 3)
+
+    def test_base_suppression_is_counted(self):
+        base = self.root/'base.md'
+        base.write_text('- [ ] 日本語 BAD\n')
+        self.body.write_text('- [x] 日本語 BAD\n日本語\n')
+        lint = self.receipt(self.lint('--lint-base', str(base)))[1]
+        self.assertEqual((lint['findings'], lint['base_suppressed']), (0, 1))
+        self.assertEqual(lint['lint_base_sha256'], hashlib.sha256(base.read_bytes()).hexdigest())
+        self.assertEqual(self.lint('--lint-base', str(self.body)).returncode, 3)  # the body itself is no base
+
+    def test_lines_split_like_textlint(self):
+        # str.splitlines() would split at U+2028 and drop line 1 as English-only.
+        self.body.write_text('BAD ascii 日本語\r日本語\n')
+        result = self.lint()
+        self.assertEqual(result.returncode, 3)
+        self.assertIn('1:sentence-length', result.stderr)
+
+    def test_publish_rechecks_the_lint_record(self):
+        path, _ = self.receipt(self.lint())
+        record = json.loads(Path(path).read_text())
+        for lint in ({'mode': 'not-required'}, dict(record['lint'], findings=1)):
+            record['lint'] = lint
+            Path(path).write_text(json.dumps(record))
+            self.assertNotEqual(self.invoke('publish', '--receipt', path, command=self.gh).returncode, 0)
+        self.assertFalse(self.marker.exists())
+
+    def test_fake_npx_runs_from_any_directory(self):
+        elsewhere = Path(self.tmp.name)/'elsewhere'
+        elsewhere.mkdir()
+        shutil.copy(FAKE_NPX, elsewhere/'npx')
+        (elsewhere/'fake-mode').write_text('npmfail')
+        self.env['PATH'] = str(elsewhere) + os.pathsep + self.env['PATH']
+        self.assertIn('npx-failed', self.lint().stderr)
+
+
+class PublishRouteHookTest(unittest.TestCase):
+    """Runs the command string registered in .claude/settings.json (Issue #106, D4, D10)."""
+    @classmethod
+    def setUpClass(cls):
+        settings = json.loads((ROOT/'.claude/settings.json').read_text())
+        found = [h['command'] for e in settings['hooks']['PreToolUse'] if e.get('matcher') == 'Bash'
+                 for h in e['hooks'] if 'publish-route-hook.py' in h['command']]
+        assert len(found) == 1, found
+        cls.command = found[0]
+
+    def hook(self, payload, project=ROOT):
+        proc = subprocess.run(['sh', '-c', self.command], input=payload, text=True, capture_output=True,
+                              env=dict(os.environ, CLAUDE_PROJECT_DIR=str(project)), timeout=15)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout)['hookSpecificOutput']['permissionDecision'] if proc.stdout.strip() else 'allow'
+
+    def test_cases(self):
+        for line in HOOK_CASES.read_text().splitlines():
+            expected, command = line.split('|', 1)
+            command = command.replace('\\n', '\n')
+            with self.subTest(command=command):
+                self.assertEqual(self.hook(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': command}})),
+                                 expected)
+
+    def test_hook_failure_asks(self):
+        self.assertEqual(self.hook('not json'), 'ask')
+        with tempfile.TemporaryDirectory() as empty:  # the hook script cannot be found or imported
+            self.assertEqual(self.hook(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'ls'}}),
+                                       project=empty), 'ask')
 
 
 if __name__ == '__main__':

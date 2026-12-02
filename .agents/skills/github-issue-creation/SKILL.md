@@ -60,6 +60,7 @@ Issue の案（新しい Issue と、既存 Issue の本文の書き直し）を
      --receipt <prepareが出力した記録> -- gh issue create --title '<タイトル>' --label 'priority:P2' --body-file <本文ファイル>
    ```
    ラベルやタイトルだけの変更（例: `gh issue edit <番号> --add-label ...`、`gh label create ...`）は、`--target` を `<owner>/<repo>:issue:<番号>` や `<owner>/<repo>:label:<名前>` にし、`--file` には値のファイルだけを渡す。
+   本文を持つコマンドでは、`prepare` が本文を textlint にかける。exit 3 で止まったら、`ai-writing-lint/SKILL.md` の「Issue・PR での手順」に従い、`--lint-reviewed`・`--lint-skip`・`--lint-base` を付けて `prepare` をやり直す。`publish` には lint の引数は要らない。`-b`／`--body` や `gh` を包んだコマンド（`env gh`、`bash -c`）は止まるので使わない（Issue #106）。
 3. 1回の外部書き込みごとに検査記録を作る。記録は使い回さない。`publish` は送る前に記録を使用済みにするので、送信に失敗したときも新しい `prepare` が必要になる。やり直す前に、`gh issue list --search '<タイトル>' --state all` や `gh label list` で、失敗に見えても実際には作られていないかを確かめ、二重に作らない。
 
 ## 作ったあとの読み戻し
