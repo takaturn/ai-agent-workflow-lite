@@ -38,7 +38,16 @@ def state_root(environ=None):
     raw = environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))
     if not Path(raw).is_absolute():
         raise ValueError("XDG_STATE_HOME must be absolute")
-    return Path(raw).resolve() / "ai-agent-workflow-lite"
+    root = Path(raw).resolve()
+    ancestor = root
+    while not ancestor.exists():
+        ancestor = ancestor.parent
+    # Runtime data must stay outside Git so the record is never staged or published.
+    probe = subprocess.run(["git", "-C", str(ancestor), "rev-parse", "--show-toplevel"],
+                           capture_output=True, timeout=3, check=False)
+    if probe.returncode == 0:
+        raise ValueError("XDG_STATE_HOME must be outside a Git working tree")
+    return root / "ai-agent-workflow-lite"
 
 
 def record_path(root):
@@ -196,7 +205,8 @@ def collect(args):
     root = state_root()
     now = datetime.now(timezone.utc)
     since = now - timedelta(days=args.days)
-    projects = Path(args.projects_dir or Path.home() / ".claude/projects")
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    projects = Path(args.projects_dir or config / "projects")
     dirs = session_dirs(Path(args.repo), projects)
     items, sessions, skipped = read_utterances(dirs, since)
     approval, approval_skipped = approvals(root, since)
@@ -233,7 +243,7 @@ def main(argv=None):
     c = sub.add_parser("collect")
     c.add_argument("--days", type=int, default=7)
     c.add_argument("--repo", default=".")
-    c.add_argument("--projects-dir", help="defaults to ~/.claude/projects")
+    c.add_argument("--projects-dir", help="defaults to $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects")
     sub.add_parser("due")
     sub.add_parser("mark")
     args = parser.parse_args(argv)

@@ -124,9 +124,21 @@ class ObserverTest(unittest.TestCase):
         out = json.loads(run.stdout)
         self.assertEqual((out["directories"], out["sessions"], out["approvals"]["total"]), (0, 0, 0))
         for command in (["collect", "--projects-dir", str(self.projects)], ["mark"]):
-            run = self.run_cli(*command, env=dict(self.env, XDG_STATE_HOME="relative"))
-            self.assertEqual(run.returncode, 1)
-            self.assertIn("XDG_STATE_HOME", run.stderr)
+            for bad in ("relative", str(self.repo / "state")):  # relative, or inside a Git working tree
+                run = self.run_cli(*command, env=dict(self.env, XDG_STATE_HOME=bad))
+                self.assertEqual(run.returncode, 1, (command, bad))
+                self.assertIn("XDG_STATE_HOME", run.stderr)
+        self.assertFalse((self.repo / "state").exists())
+        # Without --projects-dir, sessions come from $CLAUDE_CONFIG_DIR/projects.
+        config = self.tmp / "config"
+        path = config / "projects" / name(self.repo) / "ffffffff-6.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(dict(type="user", sessionId="ffffffff-6", timestamp=ago(hours=1), uuid="f1",
+                                        message=dict(role="user", content="設定の場所"))) + "\n")
+        run = self.run_cli("collect", "--days", "7", "--repo", str(self.repo),
+                           env=dict(self.env, CLAUDE_CONFIG_DIR=str(config)))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)["sessions"], 1)
 
     def test_due_and_mark(self):
         due = lambda **kw: self.run_cli("due", **kw)

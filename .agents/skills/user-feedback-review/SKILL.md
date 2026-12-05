@@ -50,10 +50,10 @@ SPEC: Issue #111。7日ごとに、セッションでのユーザーの不満と
 
 ## スクリプトの範囲
 
-- 読むのは、Claude Code のセッション記録（`~/.claude/projects/` の下）のうち、main の checkout と一致する名前、その名前に `--herdr-worktrees-` を続けた名前で始まるもの、`git worktree list` の各パスと一致する名前のディレクトリである。`/tmp` の下の作業ツリーは読まない（評価の被験者のため）。
+- 読むのは、Claude Code のセッション記録（`$CLAUDE_CONFIG_DIR/projects/` の下。`CLAUDE_CONFIG_DIR` がなければ `~/.claude/projects/` の下）のうち、main の checkout と一致する名前、その名前に `--herdr-worktrees-` を続けた名前で始まるもの、`git worktree list` の各パスと一致する名前のディレクトリである。`/tmp` の下の作業ツリーは読まない（評価の被験者のため）。
 - 発言とするのは、`type` が `user` で本文が文字列か `text` のブロックの行である。`tool_result`、`isSidechain`・`isMeta`・`isCompactSummary` が真の行、中断の印、子へのタスク文（`Task from Root` で始まる本文）は除く。resume で複製された発言は `uuid` で1回と数える。
 - 限界: Claude Code は長いパスから作った名前を切り詰め、ハッシュを付けることがある。名前の長い作業ツリーの記録は読めないことがある。
 - 起動の承認の数は、状態のディレクトリにあるすべてのタスクの記録から数える。リポジトリでは絞らない。
 - `due` はどんな失敗でも何も出さずに終了コード0で終える。`collect` と `mark` は、`XDG_STATE_HOME` が空や相対パスのときに終了コード1で終える。
 - 書くのは `mark` の記録（`<状態のディレクトリ>/feedback-review/last-review.json`）だけで、リポジトリと外部には書かない。`collect` の出力はどこにも保存しない。
-- 状態のディレクトリは、このワークフローが実行時の記録を置くリポジトリの外のフォルダで、`$XDG_STATE_HOME/ai-agent-workflow-lite/` である。`XDG_STATE_HOME` がなければ `~/.local/state/ai-agent-workflow-lite/` になる。起動の承認の記録（`launch-gate/<タスクID>/plan-confirmations.jsonl`）もここにある。
+- 状態のディレクトリは、このワークフローが実行時の記録を置くリポジトリの外のフォルダで、`$XDG_STATE_HOME/ai-agent-workflow-lite/` である。`XDG_STATE_HOME` がなければ `~/.local/state/ai-agent-workflow-lite/` になる。`XDG_STATE_HOME` が相対パスか Git の作業ツリーの中なら、`collect` と `mark` はエラーで止まり、`due` は何も出さない。起動の承認の記録（`launch-gate/<タスクID>/plan-confirmations.jsonl`）もここにある。
