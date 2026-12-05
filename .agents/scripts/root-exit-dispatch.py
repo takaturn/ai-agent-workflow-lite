@@ -185,7 +185,7 @@ def review_notice(root):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return "\n" + module.NOTICE if module.review_due(root) else ""
-    except Exception:  # noqa: BLE001 - the notice must never break SessionStart
+    except (Exception, SystemExit):  # noqa: BLE001 - the notice must never break SessionStart
         return ""
 
 

@@ -85,8 +85,26 @@ class DispatchTest(unittest.TestCase):
                 context = start()
                 self.assertIn(str(self.work), context)
                 self.assertEqual(notice in context, due)
-        # The Stop reason never carries the notice, even when due.
+        # A missing or broken observer keeps the current text (copied dispatcher, no skill).
+        tree = self.home / "copy/.agents/scripts"
+        tree.mkdir(parents=True)
+        for script in ("root-exit-dispatch.py", "root-exit-check.py"):
+            (tree / script).write_text((SCRIPT.parent / script).read_text())
         record.unlink()
+        for broken in (None, "raise SystemExit(3)\n"):
+            with self.subTest(observer=broken):
+                if broken:
+                    skill = tree.parent / "skills/user-feedback-review/scripts"
+                    skill.mkdir(parents=True, exist_ok=True)
+                    (skill / "feedback-observe.py").write_text(broken)
+                event = dict(hook_event_name="SessionStart", session_id="session-a", cwd=str(self.repo))
+                run = subprocess.run([sys.executable, "-B", str(tree / "root-exit-dispatch.py"), "session-start"],
+                                     input=json.dumps(event), capture_output=True, text=True, env=self.env,
+                                     check=False)
+                context = json.loads(run.stdout)["hookSpecificOutput"]["additionalContext"]
+                self.assertIn(str(self.work), context)
+                self.assertNotIn(notice, context)
+        # The Stop reason never carries the notice, even when due.
         self.assertNotIn(notice, self.run_hook()["reason"])
 
     def test_undeclared_blocks_once_then_stops(self):

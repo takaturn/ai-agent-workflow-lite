@@ -70,16 +70,16 @@ def git_lines(repo, *args):
     return run.stdout.splitlines()
 
 
-def session_dirs(repo, projects):
+def session_dirs(repo, projects, tmp=TMP):
     common = Path(git_lines(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")[0])
     main = project_name(os.path.realpath(common.parent))
     names = {main}
     for line in git_lines(repo, "worktree", "list", "--porcelain"):
         if line.startswith("worktree "):
             names.add(project_name(os.path.realpath(line[len("worktree "):])))
-    if not main.startswith(TMP):
+    if not main.startswith(tmp):
         # Evaluation subjects run in copies under /tmp; a /tmp worktree is never read.
-        names = {n for n in names if not n.startswith(TMP)}
+        names = {n for n in names if not n.startswith(tmp)}
     if not projects.is_dir():
         return []
     found = []
@@ -106,8 +106,7 @@ def utterance_text(message):
 
 def excluded(text):
     stripped = text.strip()
-    return (not stripped or stripped.startswith(("<", "[Request interrupted by user"))
-            or "Task from Root" in stripped)
+    return not stripped or stripped.startswith(("<", "[Request interrupted by user", "Task from Root"))
 
 
 def signals(text):
@@ -128,7 +127,12 @@ def read_utterances(dirs, since):
     seen, sessions, items, skipped = set(), set(), [], 0
     for folder in dirs:
         for path in sorted(folder.glob("*.jsonl")):
-            with open(path, encoding="utf-8", errors="replace") as handle:
+            try:
+                handle = open(path, encoding="utf-8", errors="replace")  # noqa: SIM115
+            except OSError:
+                skipped += 1
+                continue
+            with handle:
                 for line in handle:
                     try:
                         row = json.loads(line)
@@ -202,10 +206,10 @@ def collect(args):
 def mark(_args):
     path = record_path(state_root())
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"version": 1,
-                               "reviewed_at": datetime.now(timezone.utc).isoformat()}) + "\n")
-    os.chmod(tmp, 0o600)
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    data = json.dumps({"version": 1, "reviewed_at": datetime.now(timezone.utc).isoformat()}) + "\n"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
+        handle.write(data)
     tmp.replace(path)
     print(f"recorded {path}")
     return 0
@@ -235,7 +239,7 @@ def main(argv=None):
                 raise ValueError("--days must be at least 1")
             return collect(args)
         return mark(args)
-    except (ValueError, OSError, subprocess.SubprocessError) as error:
+    except (ValueError, OSError, OverflowError, IndexError, subprocess.SubprocessError) as error:
         print(f"feedback-observe: {error}", file=sys.stderr)
         return 1
 

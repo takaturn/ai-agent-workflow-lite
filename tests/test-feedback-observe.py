@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Model-free tests of the user-feedback-review observer (Issue #111)."""
+import importlib.util
 import json
 import os
 import re
@@ -13,6 +14,9 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 BASE = Path(__file__).resolve().parents[1]
 SCRIPT = BASE / ".agents/skills/user-feedback-review/scripts/feedback-observe.py"
+spec = importlib.util.spec_from_file_location("feedback_observe", SCRIPT)
+observer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(observer)
 
 
 def name(path):
@@ -63,6 +67,7 @@ class ObserverTest(unittest.TestCase):
             dict(text("ありがとう、助かった"), uuid="u2"),
             dict(text("<command-name>/x</command-name>"), uuid="u3"),
             dict(text("Task from Root:\nwork"), uuid="u4"),
+            dict(text("引用: Task from Root とは何か"), uuid="u4b"),
             dict(text("[Request interrupted by user]"), uuid="u5"),
             dict(text("meta"), uuid="u6", isMeta=True),
             dict(text("side"), uuid="u7", isSidechain=True),
@@ -96,12 +101,17 @@ class ObserverTest(unittest.TestCase):
         out = json.loads(run.stdout)
         texts = [u["text"] for u in out["utterances"]]
         self.assertEqual(sorted(texts), sorted(["なぜ規則を守らないの", "ありがとう、助かった", "ブロックの発言",
-                                                "x" * 300, "進めて", "ok"]))
+                                                "x" * 300, "進めて", "ok", "引用: Task from Root とは何か"]))
         self.assertEqual(out["directories"], 3)
         self.assertEqual(out["sessions"], 3)
-        self.assertEqual(out["counts"], dict(utterances=6, frustration=1, delight=1))
+        self.assertEqual(out["counts"], dict(utterances=7, frustration=1, delight=1))
         self.assertEqual(out["skipped_lines"], 5)  # two session lines, three approval lines
         self.assertEqual(out["approvals"], dict(tasks=3, tasks_with_multiple=1, total=4))
+        # A worktree under the excluded prefix is never read (here the fixture parent stands in
+        # for /tmp, because the whole fixture lives under /tmp).
+        dirs = observer.session_dirs(self.listed, self.projects, tmp=name(self.listed.parent))
+        self.assertEqual(len(dirs), 2)
+        self.assertNotIn(name(self.listed), [d.name for d in dirs])
         first = next(u for u in out["utterances"] if u["text"].startswith("なぜ"))
         self.assertEqual(first["session"], "aaaaaaaa")
         self.assertIn("なぜ", first["signals"]["frustration"])
@@ -129,6 +139,16 @@ class ObserverTest(unittest.TestCase):
         for value in ("{", json.dumps(dict(version=1, reviewed_at=ago(days=7, seconds=1)))):
             record.write_text(value)
             self.assertIn("user-feedback-review", due().stdout)
+        now = datetime.now(timezone.utc)
+        for value, due_now in ((dict(version=1, reviewed_at=(now - timedelta(days=7)).isoformat()), True),
+                               (dict(version=1, reviewed_at=now.replace(tzinfo=None).isoformat()), True),
+                               (dict(version=1), True), (dict(version=2, reviewed_at=now.isoformat()), True),
+                               ([1], True), (dict(version=1, reviewed_at=now.isoformat()), False)):
+            record.write_text(json.dumps(value))
+            self.assertEqual(observer.review_due(record.parents[1], now), due_now, value)
+        for bad in (["collect", "--days", "0"], ["mark"]):
+            run = self.run_cli(*bad, env=dict(self.env, XDG_STATE_HOME=""))
+            self.assertEqual(run.returncode, 1, bad)
         # Any failure: no output, exit code 0.
         quiet = due(env=dict(self.env, XDG_STATE_HOME="relative"))
         self.assertEqual((quiet.returncode, quiet.stdout, quiet.stderr), (0, "", ""))
