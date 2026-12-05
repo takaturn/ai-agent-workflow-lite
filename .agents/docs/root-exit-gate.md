@@ -16,7 +16,7 @@ RootとしてCodexとClaude Codeの両方を使う。各CLIのユーザー設定
    - `run-agent.sh` が子として作ったpane（summaryの `pane_id` に一致し、まだcleanupされていない）
 
    上記以外のsessionはRootとして扱う。
-2. **SessionStart**: そのsessionのIDと、作業一覧の置き場所・書き方をRootの文脈へ渡す。
+2. **SessionStart**: そのsessionのIDと、作業一覧の置き場所・書き方をRootの文脈へ渡す。ユーザーの不満と喜びの見直しの時期（前回の `mark` から7日以上、または記録がない・読めない）には、末尾に1行の知らせを足す（Issue #111、`user-feedback-review`）。判定はdispatcherが `feedback-observe.py` を読み込んで行い、子プロセスは起動しない。読み込みや判定に失敗したときは知らせを足さない。Stopのblockの理由には足さない。
 3. **作業一覧（Rootが書く唯一の入力）**: `${XDG_STATE_HOME:-~/.local/state}/ai-agent-workflow-lite/root-exit/<session_id>/work.json`
 
    ```json

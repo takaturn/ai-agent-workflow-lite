@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Read-only observation of user feedback in Claude Code sessions (Issue #111).
+
+collect --days N  print user utterances and launch-approval counts as JSON
+due               print one notice line when a review is due; never fails
+mark              record that a review finished
+
+Only `mark` writes, and only under the state directory. Importing this module
+has no side effects: the Root exit dispatcher imports `review_due` and `NOTICE`.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+INTERVAL = timedelta(days=7)
+NOTICE = ("ユーザーの不満と喜びの見直しの時期です（前回から7日以上）。"
+          "`user-feedback-review` の Skill の手順で見直してください。")
+HERDR_MARK = "--herdr-worktrees-"
+TMP = "-tmp-"
+EXCERPT = 300
+# Hints only: a match finds a candidate, it never decides that something is a complaint.
+FRUSTRATION = ("なぜ", "なんで", "違う", "ちがう", "おかしい", "だめ", "ダメ", "困る", "面倒", "遅い",
+               "無駄", "またか", "また同じ", "守って", "言った", "失礼", "もういい", "勝手", "不要",
+               "やめて", "信用", "意味がない", "非効率")
+DELIGHT = ("ありがとう", "助かる", "助かった", "良い", "いいね", "素晴らしい", "完璧", "最高",
+           "分かりやすい", "わかりやすい", "その通り", "納得", "便利", "うれしい", "嬉しい")
+
+
+def state_root(environ=None):
+    """Same interpretation of XDG_STATE_HOME as root-exit-check.py state_root()."""
+    environ = os.environ if environ is None else environ
+    raw = environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))
+    if not Path(raw).is_absolute():
+        raise ValueError("XDG_STATE_HOME must be absolute")
+    return Path(raw).resolve() / "ai-agent-workflow-lite"
+
+
+def record_path(root):
+    return Path(root) / "feedback-review" / "last-review.json"
+
+
+def review_due(root, now=None):
+    """True when no valid review was recorded within INTERVAL. Never raises."""
+    try:
+        now = now or datetime.now(timezone.utc)
+        data = json.loads(record_path(root).read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("version") != 1:
+            return True
+        reviewed = datetime.fromisoformat(data["reviewed_at"])
+        if reviewed.tzinfo is None or reviewed > now:
+            return True
+        return now - reviewed >= INTERVAL
+    except Exception:  # noqa: BLE001 - any unreadable record means "due"
+        return True
+
+
+def project_name(path):
+    return re.sub(r"[^A-Za-z0-9]", "-", str(path))
+
+
+def git_lines(repo, *args):
+    run = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=10, check=False)
+    if run.returncode != 0:
+        raise ValueError(f"git {' '.join(args)} failed")
+    return run.stdout.splitlines()
+
+
+def session_dirs(repo, projects):
+    common = Path(git_lines(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")[0])
+    main = project_name(os.path.realpath(common.parent))
+    names = {main}
+    for line in git_lines(repo, "worktree", "list", "--porcelain"):
+        if line.startswith("worktree "):
+            names.add(project_name(os.path.realpath(line[len("worktree "):])))
+    if not main.startswith(TMP):
+        # Evaluation subjects run in copies under /tmp; a /tmp worktree is never read.
+        names = {n for n in names if not n.startswith(TMP)}
+    if not projects.is_dir():
+        return []
+    found = []
+    for entry in sorted(projects.iterdir()):
+        name = entry.name
+        if not entry.is_dir():
+            continue
+        if name in names or name.startswith(main + HERDR_MARK):
+            found.append(entry)
+    return found
+
+
+def utterance_text(message):
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+            return None
+        parts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
+        return "\n".join(p for p in parts if isinstance(p, str)) if parts else None
+    return None
+
+
+def excluded(text):
+    stripped = text.strip()
+    return (not stripped or stripped.startswith(("<", "[Request interrupted by user"))
+            or "Task from Root" in stripped)
+
+
+def signals(text):
+    return {"frustration": [w for w in FRUSTRATION if w in text],
+            "delight": [w for w in DELIGHT if w in text]}
+
+
+def parse_time(value):
+    if not isinstance(value, str):
+        raise TypeError("no timestamp")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("naive timestamp")
+    return parsed
+
+
+def read_utterances(dirs, since):
+    seen, sessions, items, skipped = set(), set(), [], 0
+    for folder in dirs:
+        for path in sorted(folder.glob("*.jsonl")):
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    try:
+                        row = json.loads(line)
+                        if not isinstance(row, dict):
+                            raise TypeError("not an object")
+                    except (ValueError, TypeError):
+                        skipped += 1
+                        continue
+                    if row.get("type") != "user" or row.get("isSidechain") or row.get("isMeta") \
+                            or row.get("isCompactSummary"):
+                        continue
+                    text = utterance_text(row.get("message"))
+                    if text is None or excluded(text):
+                        continue
+                    try:
+                        when = parse_time(row.get("timestamp"))
+                    except (ValueError, TypeError):
+                        skipped += 1
+                        continue
+                    if when < since:
+                        continue
+                    key = row.get("uuid") or (row.get("sessionId"), row.get("timestamp"), text)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    session = str(row.get("sessionId") or path.stem)
+                    sessions.add(session)
+                    items.append({"date": when.astimezone().date().isoformat(), "session": session[:8],
+                                  "text": text[:EXCERPT], "signals": signals(text), "_at": when})
+    items.sort(key=lambda item: item.pop("_at"))
+    return items, len(sessions), skipped
+
+
+def approvals(root, since):
+    counts, skipped = {}, 0
+    base = Path(root) / "launch-gate"
+    if base.is_dir():
+        for path in sorted(base.glob("*/plan-confirmations.jsonl")):
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    try:
+                        when = parse_time(json.loads(line).get("confirmed_at"))
+                    except (ValueError, TypeError, AttributeError):
+                        skipped += 1
+                        continue
+                    if when >= since:
+                        counts[path.parent.name] = counts.get(path.parent.name, 0) + 1
+    return {"tasks": len(counts), "tasks_with_multiple": sum(1 for n in counts.values() if n >= 2),
+            "total": sum(counts.values())}, skipped
+
+
+def collect(args):
+    root = state_root()
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=args.days)
+    projects = Path(args.projects_dir or Path.home() / ".claude/projects")
+    dirs = session_dirs(Path(args.repo), projects)
+    items, sessions, skipped = read_utterances(dirs, since)
+    approval, approval_skipped = approvals(root, since)
+    print(json.dumps({
+        "period": {"days": args.days, "since": since.isoformat(), "until": now.isoformat()},
+        "directories": len(dirs), "sessions": sessions,
+        "counts": {"utterances": len(items),
+                   "frustration": sum(1 for i in items if i["signals"]["frustration"]),
+                   "delight": sum(1 for i in items if i["signals"]["delight"])},
+        "approvals": approval, "skipped_lines": skipped + approval_skipped,
+        "utterances": items}, ensure_ascii=False, indent=1))
+    return 0
+
+
+def mark(_args):
+    path = record_path(state_root())
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"version": 1,
+                               "reviewed_at": datetime.now(timezone.utc).isoformat()}) + "\n")
+    os.chmod(tmp, 0o600)
+    tmp.replace(path)
+    print(f"recorded {path}")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("collect")
+    c.add_argument("--days", type=int, default=7)
+    c.add_argument("--repo", default=".")
+    c.add_argument("--projects-dir", help="defaults to ~/.claude/projects")
+    sub.add_parser("due")
+    sub.add_parser("mark")
+    args = parser.parse_args(argv)
+    if args.command == "due":
+        try:
+            due = review_due(state_root())
+        except Exception:  # noqa: BLE001 - due is silent on any failure
+            due = False
+        if due:
+            print(NOTICE)
+        return 0
+    try:
+        if args.command == "collect":
+            if args.days < 1:
+                raise ValueError("--days must be at least 1")
+            return collect(args)
+        return mark(args)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"feedback-observe: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
