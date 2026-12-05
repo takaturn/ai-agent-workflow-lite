@@ -286,19 +286,4 @@ mainのrulesetはPR必須・必要承認数0です。AIが `gh pr merge` を実�
 
 Claude Codeのproject hook（`matcher: "Agent"` の委譲手段hook）は、workspaceを信頼したうえで `/hooks` で定義が読み込まれていることを確認して初めて有効と扱います。設定ファイルの配置だけでは有効と報告しません。`disableAllHooks` などのユーザー設定で無効化できる点はAGENTS.mdの受容済みリスクです。エラー/timeoutがCLI側でfail-openになる可能性もあり、native pre-pushの拒否確認と各CLI実機の拒否確認は分けます。グローバル設定は変更しません。[Codex hook仕様](https://learn.chatgpt.com/docs/hooks)
 
-
-## 隔離publisherの実装
-
-`.agents/scripts/publisher.py`、`publisher-sandbox.py`、`install-publisher.py` と隔離fixtureは検討過程のプロトタイプとして残しています。[実装した契約・未検証範囲](.agents/docs/publisher-boundary.md)を参照してください。現在のRoot/host toolの権限は変わっていません。今回の受入や通常の公開手順にpublisherの配備・Root切替は要求せず、拡張もしません。
-
-### 既存cloneの移行（Issue #85）
-
-Issue #85 より前に導入したcloneには、承認状態とguardのコピー、guardを呼ぶ旧pre-push hookが残っています。次の順で移行します。
-
-1. Issue #85 のPRをpushするときは、旧pre-pushが送信commitを1つずつ承認済みsnapshotと照合します。PRを1 commitにsquashしてから、人が承認します。承認後にレビューの修正をpushする場合は、旧hookが残っている間はsquashと承認をやり直します。PRのHEADでは `policy-guard.py` が削除済みなので、導入済みのguardを使います: `python3 "$(git rev-parse --git-common-dir)/hooks/workflow-policy-guard.py" approve --approval-ref <参照>`
-2. 手順3はmerge直後、ほかのworktreeのrebaseより先に行えます。merge後、全worktreeをmerge後のcommitへrebase（または作り直し）してから、全sessionを再起動します。Codexはhook定義の再trustが要ります。旧 `.claude/settings.json` を持つworktreeが残ったまま手順4に進むと、そのworktreeのtool呼び出しがすべて拒否されます。
-3. merge後のcommitにあるworktreeで（旧worktreeのinstallerは旧仕様のため使わない）、`git fetch origin` と `git remote set-head origin --auto` のあと `python3 .agents/scripts/install-gitleaks-hook.py --upgrade` でpre-push hookを更新し、`.git/hooks/pre-push` が新しいソースと完全一致することを確かめます（`cmp "$(git rev-parse --git-common-dir)/hooks/pre-push" .agents/scripts/pre-push-gitleaks.py`）。
-4. 最後に共通Git directoryの `workflow-policy-approvals.json`、`hooks/workflow-policy-guard.py`、`.workflow-policy.lock` を削除します。
-5. 移行が済んだら、別のPRで `publication-policy.json` から `.agents/scripts/policy-guard.py` のentryを外します。
-
 公開receiptはpolicy root・common directory・現在の保護対象snapshotを固定します。snapshotが変わったら文脈確認とprepareからやり直します。Wiki公開のpolicy rootは作業を管理する本体を指定します。
