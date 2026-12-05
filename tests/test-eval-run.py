@@ -254,11 +254,15 @@ class EvalRunTest(unittest.TestCase):
         for path in bad:
             self.call("init", "--design", path, ok=False)
         self.assertEqual(self.call("list").stdout, "")
-        env = dict(self.env, XDG_STATE_HOME=str(ROOT / "tests"))
-        # sys.executable: a python3 shim (mise) would write its own state under XDG_STATE_HOME in the worktree.
-        result = subprocess.run([sys.executable, str(EVAL), "--task-id", self.task, "--worktree", self.worktree, "list"],
+        # State inside the worktree is refused. Both live under the test's temporary directory, never the
+        # repository: a python3 shim (mise) writes its own state under XDG_STATE_HOME, hence sys.executable too.
+        inner = Path(self.tmp.name) / "wt"
+        inner.mkdir()
+        env = dict(self.env, XDG_STATE_HOME=str(inner / "state"))
+        result = subprocess.run([sys.executable, str(EVAL), "--task-id", self.task, "--worktree", str(inner), "list"],
                                 env=env, text=True, capture_output=True, check=False)
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("eval state must be outside the worktree", result.stderr)
         # Fixed once; changes after init are detected; a second run shows the first.
         self.call("init", "--design", self.design())
         self.call("init", "--design", self.design(), ok=False)
