@@ -26,7 +26,7 @@ _spec.loader.exec_module(st)
 
 MAX_RESULT = 32 * 1024
 PREFIX = "Task from Root:\n"
-PASTED = re.compile(r"\A<pasted_content(?:\s[^>]*)?>\n?(.*?)\n?</pasted_content(?:\s[^>]*)?>\Z", re.S)
+PASTED = re.compile(r"\A<pasted_content(?:\s[^>]*)?>\n?(.*?)\n?</pasted_content(?:\s[^>]*)?>\Z", re.DOTALL)
 
 
 def unwrap(text):
@@ -143,7 +143,7 @@ def main():
         first_line = sys.stdin.read().split("\n", 1)[0]
         text = (codex if args.provider == "codex" else claude)(args.cwd, args.since, first_line)
         data = text.encode("utf-8") if isinstance(text, str) and text.strip() else None
-    except Exception:  # never let extraction break the runner; null falls back to the screen read
+    except Exception:  # noqa: BLE001 -- never let extraction break the runner; null falls back to the screen read
         data = None
     if data is None or len(data) > MAX_RESULT:
         print("null")

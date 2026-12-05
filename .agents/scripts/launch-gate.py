@@ -5,12 +5,12 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import sys
 import tempfile
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 
 # Stored in every state header and checked on read, so the text stays fixed;

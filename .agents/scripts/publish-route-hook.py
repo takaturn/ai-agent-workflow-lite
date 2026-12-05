@@ -6,13 +6,13 @@ publication-check.py, and asks when the command form cannot be read.
 Cooperative only: deliberate bypasses and non-Bash tools are out of scope.
 """
 import json
-from pathlib import Path
 import re
 import shlex
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pubtext import Blocked, classify  # noqa: E402
+from pubtext import Blocked, classify
 
 WRAPPERS = {'env', 'command', 'time', 'nohup', 'exec', 'sudo', 'timeout', 'nice', 'stdbuf'}
 SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh'}
@@ -21,7 +21,7 @@ KEYWORDS = {'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', 'time'}
 PUNCT = ';&|(){}'
 HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 GH_WORD = re.compile(r'(^|[\s;&|(`])gh\s')
-GH_WRITE = re.compile(r'\bgh\b.*\b(issue|pr)\s+(create|new|edit|comment|close|reopen|review)\b|\bgh\s+api\b', re.S)
+GH_WRITE = re.compile(r'\bgh\b.*\b(issue|pr)\s+(create|new|edit|comment|close|reopen|review)\b|\bgh\s+api\b', re.DOTALL)
 SHELL_VALUE_OPTS = {'-o', '-O', '+o', '+O', '--rcfile', '--init-file'}
 REASON = 'gh writes that carry body text must run through publication-check.py prepare/publish'
 ORDER = {None: 0, 'ask': 1, 'deny': 2}

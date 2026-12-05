@@ -2,11 +2,11 @@
 """Model-free fixtures for the informational protected change listing (#85)."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1]/'.agents/scripts/protected-changes.py'
 POLICY = '.agents/config/publication-policy.json'
@@ -41,7 +41,7 @@ class ProtectedChangesTest(unittest.TestCase):
 
     def run_script(self, head):
         result = subprocess.run([sys.executable, str(SCRIPT), self.base, head], cwd=self.work,
-                                env=self.env, capture_output=True, text=True)
+                                env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.summary.read_text(), result.stdout)
         self.summary.unlink()

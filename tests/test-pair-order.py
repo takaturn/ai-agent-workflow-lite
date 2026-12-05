@@ -2,10 +2,10 @@
 """Controlled lifecycle orders using mock child runners, not live AI agents."""
 import itertools
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as directory:
@@ -62,7 +62,7 @@ exit "$rc"
             file.unlink()
         (root / 'events').write_text('')
         env = dict(os.environ, LAUNCH_TASK_ID="pair-order-fixture", ORDER_DIR=str(root), START_FIRST=start, FINISH_FIRST=finish, FAIL_SIDE=failure, **extra)
-        process = subprocess.run(command, env=env, text=True, capture_output=True, timeout=10)
+        process = subprocess.run(command, env=env, text=True, capture_output=True, timeout=10, check=False)
         return process, (root / 'events').read_text().splitlines()
     cases = list(itertools.product('ab', 'ab', ('none', 'a', 'b', 'both')))
     for start, finish, failure in cases:

@@ -4,8 +4,8 @@ The table is derived from `gh <cmd> --help` (gh 2.x, 2026-11-29). Both
 publication-check.py prepare/publish (D1/D3) and publish-route-hook.py (D4/D9)
 use this module, so the two cannot disagree about what carries a body.
 """
-from pathlib import Path
 import re
+from pathlib import Path
 
 # (group, subcommand) -> flags whose value is inline body text (blocked: D5 needs a file)
 INLINE = {

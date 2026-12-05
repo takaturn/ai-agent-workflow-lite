@@ -3,11 +3,11 @@
 import importlib.util
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location(
@@ -228,11 +228,11 @@ class ExitCheck(unittest.TestCase):
         import subprocess
         script = Path(__file__).resolve().parents[1] / ".agents/scripts/root-exit-check.py"
         run = subprocess.run([sys.executable, "-B", str(script), "--declaration", str(path),
-                              "--parent-pane-id", "pane-a"], capture_output=True, text=True, env=env)
+                              "--parent-pane-id", "pane-a"], capture_output=True, text=True, env=env, check=False)
         self.assertEqual((run.returncode, json.loads(run.stdout)["outcome"]), (0, "complete"))
         path.write_text("{")
         run = subprocess.run([sys.executable, "-B", str(script), "--declaration", str(path),
-                              "--parent-pane-id", "pane-a"], capture_output=True, text=True, env=env)
+                              "--parent-pane-id", "pane-a"], capture_output=True, text=True, env=env, check=False)
         self.assertEqual(run.returncode, 2)
 
 

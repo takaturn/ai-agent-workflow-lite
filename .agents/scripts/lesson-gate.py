@@ -17,11 +17,11 @@ import argparse
 import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 
 sys.dont_write_bytecode = True
@@ -74,7 +74,7 @@ def load_triggers(root):
     lessons, names = [], set()
     for item in data["lessons"]:
         if not isinstance(item, dict):
-            raise ValueError("invalid lesson")
+            raise ValueError("invalid lesson")  # noqa: TRY004 -- a malformed lesson is rejected as a value, like the checks below
         name, source, file = item.get("name"), item.get("source"), item.get("path")
         launch, words, summary = item.get("launch"), item.get("words", []), item.get("summary", "")
         if (not isinstance(name, str) or not NAME.match(name) or name in names
@@ -246,7 +246,7 @@ def log(root, sid, kinds, shown, result, rewrites=0, entry=None, unjudged=(), mi
 
 
 def deny_reason(sid, kinds, shown, problem):
-    kind = sorted(kinds - {"agent"})[0] if kinds - {"agent"} else "agent"
+    kind = min(kinds - {"agent"}) if kinds - {"agent"} else "agent"
     lines = [f"子の起動の前に、関係する学びへの判断と理由を記入してください（{problem}）。",
              "結論は問いません。適用しない判断でも構いません。示した学び:"]
     for lesson in shown:
@@ -354,7 +354,7 @@ def main():
     if sys.argv[1:2] == ["hook"]:
         try:
             result = hook(sys.stdin.read())
-        except BaseException:
+        except BaseException:  # noqa: BLE001 -- fail open; see the next line
             return 0  # fail open: this check must never block on its own errors
         if result is not None:
             print(json.dumps(result, ensure_ascii=False))

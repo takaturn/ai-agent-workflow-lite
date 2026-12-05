@@ -6,10 +6,10 @@ XDG_STATE_HOME, and the record helper as Root would run it.
 """
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,7 +56,7 @@ class Env:
                             "permission_mode": mode, "tool_name": tool, "tool_input": tool_input})
         env = dict(self.env, CLAUDE_PROJECT_DIR=str(project)) if project else self.env
         proc = subprocess.run(["sh", "-c", self.command], input=event, text=True,
-                              capture_output=True, env=env, timeout=15)
+                              capture_output=True, env=env, timeout=15, check=False)
         assert proc.returncode == 0, proc
         if not proc.stdout.strip():
             return None
@@ -70,7 +70,7 @@ class Env:
                 "--launch", launch, "--purpose", "評価の試行を起動する"]
         for lesson in lessons:
             args += ["--lesson", *lesson]
-        proc = subprocess.run(args, text=True, capture_output=True, env=self.env, timeout=15)
+        proc = subprocess.run(args, text=True, capture_output=True, env=self.env, timeout=15, check=False)
         assert (proc.returncode == 0) == ok, proc
         return proc
 

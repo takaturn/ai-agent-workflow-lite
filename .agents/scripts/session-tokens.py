@@ -156,7 +156,7 @@ def main():
     args = parser.parse_args()
     try:
         result = (codex if args.provider == "codex" else claude)(args.cwd, args.since)
-    except Exception:  # never let accounting break or stall the runner; null means unavailable
+    except Exception:  # noqa: BLE001 -- never let accounting break or stall the runner; null means unavailable
         result = None
     print(json.dumps(result, sort_keys=True))
 

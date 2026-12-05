@@ -4,12 +4,13 @@
 Reads the run's jobs JSON (from `gh api`, or a file given as argv[1]) and
 flags the review triggers of tests/README.md. It never fails the workflow.
 """
-from datetime import datetime
 import json
 import os
 import re
 import subprocess
 import sys
+from datetime import datetime
+from pathlib import Path
 
 TOTAL_LIMIT = 70  # seconds, tests/README.md (provisional)
 STEP_LIMIT = 15
@@ -48,14 +49,14 @@ def report(jobs):
 def main():
     try:
         if len(sys.argv) > 1:
-            data = json.loads(open(sys.argv[1]).read())
+            data = json.loads(Path(sys.argv[1]).read_text())
         else:
             path = (f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/"
                     f"{os.environ['GITHUB_RUN_ID']}/attempts/{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}/jobs")
             data = json.loads(subprocess.run(['gh', 'api', path], check=True,
                                              capture_output=True, text=True).stdout)
         text = report(data['jobs'])
-    except Exception as error:  # Timing is informational only.
+    except Exception as error:  # noqa: BLE001 -- timing is informational only.
         text = f'## Step times\n\nunavailable: {type(error).__name__}\n'
     target = os.environ.get('GITHUB_STEP_SUMMARY')
     if target:

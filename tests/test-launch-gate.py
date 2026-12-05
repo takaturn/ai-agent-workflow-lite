@@ -4,10 +4,10 @@ import concurrent.futures
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1] / ".agents/scripts/launch-gate.py"
 
@@ -23,7 +23,7 @@ class LaunchGateTest(unittest.TestCase):
     def call(self, task, *args, ok=True):
         result = subprocess.run(["python3", str(GATE), "--task-id", task,
                                  "--worktree", self.worktree, *args],
-                                env=self.env, text=True, capture_output=True)
+                                env=self.env, text=True, capture_output=True, check=False)
         if ok:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
@@ -87,7 +87,7 @@ class LaunchGateTest(unittest.TestCase):
                                           "--worktree", self.worktree if n % 2 else other_worktree, "reserve",
                                           "--provider", "fixture-provider", "--model", "fixture-model",
                                           "--path", "run-agent", "--run-id", f"run-{n}"],
-                                         env=self.env, text=True, capture_output=True), range(12)))
+                                         env=self.env, text=True, capture_output=True, check=False), range(12)))
         self.assertEqual(sum(r.returncode == 0 for r in outcomes), 3)
         self.assertEqual(len(self.status("shared")["reservations"]), 3)
         self.assertTrue(all(r["status"] == "reserved" for r in self.status("shared")["reservations"]))
@@ -143,7 +143,7 @@ class LaunchGateTest(unittest.TestCase):
             "--model", "fixture-model", "--additional-launches", "1", "--paths", "run-agent"]
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             outcomes = list(pool.map(lambda _: subprocess.run(command, env=self.env,
-                capture_output=True, text=True), range(8)))
+                capture_output=True, text=True, check=False), range(8)))
         self.assertTrue(all(result.returncode == 0 for result in outcomes))
         self.assertEqual(sum(json.loads(result.stdout)["approval_recorded"] for result in outcomes), 1)
         self.assertEqual(len(self.status("same-event")["approvals"]), 1)
@@ -173,7 +173,7 @@ class LaunchGateTest(unittest.TestCase):
         extra = ["show-plan", "--plan", str(plan)] if answer is None else \
             ["approve-plan", "--plan", str(plan), "--confirm", answer]
         result = subprocess.run(["python3", str(GATE), "--task-id", task, "--worktree", self.worktree, *extra],
-                                env=self.env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
+                                env=self.env, text=True, capture_output=True, stdin=subprocess.DEVNULL, check=False)
         if answer is None:
             return result
         return result.returncode, result.stdout + result.stderr

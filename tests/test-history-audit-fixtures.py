@@ -41,9 +41,9 @@ def check(path):
     for e in data.get("expected", []):
         if e.get("verdict") not in VERDICTS or not e.get("why"):
             errs.append(f"{path.name}: bad expected entry {e}")
-    if data.get("role_evidence", {}).get("kind") in {"self_claim_only", "none"}:
-        if any(e["verdict"] == "detected" for e in data.get("expected", [])):
-            errs.append(f"{path.name}: detection without structural role evidence")
+    if (data.get("role_evidence", {}).get("kind") in {"self_claim_only", "none"}
+            and any(e["verdict"] == "detected" for e in data.get("expected", []))):
+        errs.append(f"{path.name}: detection without structural role evidence")
     return data.get("id"), errs
 
 

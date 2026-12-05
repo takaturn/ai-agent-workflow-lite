@@ -4,11 +4,11 @@
 --upgrade replaces an installed hook only with the version merged into the
 remote's default branch, and only when the installed copy is a version from
 that branch's history (SPEC: Issue #85)."""
-from pathlib import Path
 import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HOOK_PATHS = ('.agents/scripts/pre-push-gitleaks.py', 'scripts/pre-push-gitleaks.py')
 
@@ -27,7 +27,7 @@ def default_base(remote):
         raise ValueError('upgrade remote must have one push location')
     # Only the default branch counts as merged; no base override is accepted.
     if subprocess.run(['git', 'config', '--get', 'workflow.baseBranch'],
-                      capture_output=True).returncode != 1:
+                      capture_output=True, check=False).returncode != 1:
         raise ValueError('base branch override is not accepted')
     prefix = f'refs/remotes/{remote}/'
     ref = git('symbolic-ref', '--quiet', prefix+'HEAD').decode().strip()
@@ -52,7 +52,7 @@ def merged_versions(base):
     for commit in git('rev-list', '--full-history', base, '--', *HOOK_PATHS, timeout=60).decode('ascii').split():
         for name in HOOK_PATHS:
             shown = subprocess.run(['git', 'show', f'{commit}:{name}'], capture_output=True,
-                timeout=10, env=dict(os.environ, GIT_NO_REPLACE_OBJECTS='1', GIT_GRAFT_FILE=os.devnull))
+                timeout=10, env=dict(os.environ, GIT_NO_REPLACE_OBJECTS='1', GIT_GRAFT_FILE=os.devnull), check=False)
             if shown.returncode == 0:
                 versions.add(shown.stdout)
     return versions
@@ -70,7 +70,7 @@ def main():
         if args:
             raise ValueError('unsupported installer option')
         configured = subprocess.run(['git', 'config', '--get', 'core.hooksPath'],
-                                    capture_output=True)
+                                    capture_output=True, check=False)
         if configured.returncode != 1:
             raise ValueError('existing hook configuration or Git error')
         common = Path(git('rev-parse', '--git-common-dir').decode().strip())

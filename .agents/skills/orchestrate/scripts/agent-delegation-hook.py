@@ -74,11 +74,11 @@ def main():
     if sys.argv[1:] == ["validate"]:
         try:
             return 0 if valid(sys.stdin.read()) else 1
-        except BaseException:
+        except BaseException:  # noqa: BLE001 -- any failure means the input is not valid
             return 1
     try:
         result = decide(sys.stdin.read())
-    except BaseException:
+    except BaseException:  # noqa: BLE001 -- a hook failure must fall back to asking the user
         result = ask("Agent hookで異常が発生しました。")
     sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
     return 0

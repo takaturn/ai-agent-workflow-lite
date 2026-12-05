@@ -6,13 +6,13 @@ model runs. The cases replay the #77 evaluation (R1: 4 arms x 2, C1: 2 arms x 1)
 """
 import json
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EVAL = ROOT / ".agents/scripts/eval-run.py"
@@ -72,7 +72,7 @@ class EvalRunTest(unittest.TestCase):
 
     def call(self, *args, ok=True):
         result = subprocess.run(["python3", str(EVAL), "--task-id", self.task, "--worktree", self.worktree, *args],
-                                env=self.env, text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+                                env=self.env, text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=60, check=False)
         if ok is not None:
             self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
@@ -255,8 +255,9 @@ class EvalRunTest(unittest.TestCase):
             self.call("init", "--design", path, ok=False)
         self.assertEqual(self.call("list").stdout, "")
         env = dict(self.env, XDG_STATE_HOME=str(ROOT / "tests"))
-        result = subprocess.run(["python3", str(EVAL), "--task-id", self.task, "--worktree", self.worktree, "list"],
-                                env=env, text=True, capture_output=True)
+        # sys.executable: a python3 shim (mise) would write its own state under XDG_STATE_HOME in the worktree.
+        result = subprocess.run([sys.executable, str(EVAL), "--task-id", self.task, "--worktree", self.worktree, "list"],
+                                env=env, text=True, capture_output=True, check=False)
         self.assertNotEqual(result.returncode, 0)
         # Fixed once; changes after init are detected; a second run shows the first.
         self.call("init", "--design", self.design())
@@ -290,6 +291,61 @@ class EvalRunTest(unittest.TestCase):
         gate = subprocess.run(["python3", str(GATE), "--task-id", self.task, "--worktree", self.worktree, "status"],
                               env=self.env, text=True, capture_output=True, check=True)
         self.assertEqual([r["status"] for r in json.loads(gate.stdout)["reservations"]], ["prelaunch_error", "returned"])
+
+    def test_unfinished_reservation_keeps_record_and_blocks_trial(self):
+        """Issue #101: a reservation left by a killed command survives a launch-gate outage."""
+        self.approve(3)
+        self.call("init", "--design", self.design())
+        # A trial killed right after reserving: a reserved slot and a 'reserving' placeholder.
+        reservation = subprocess.run(
+            ["python3", str(GATE), "--task-id", self.task, "--worktree", self.worktree, "reserve", "--provider",
+             "claude", "--model", "haiku", "--path", "run-eval", "--run-id", "r-t001"],
+            env=self.env, text=True, capture_output=True, check=True).stdout.strip()
+        state_file = Path(self.env["XDG_STATE_HOME"]) / "ai-agent-workflow-lite/eval-run/evaltask/r/state.json"
+        state = json.loads(state_file.read_text())
+        state["trials"].append({"id": "t001", "case": "R1", "arm": "baseline", "run_id": "r-t001",
+                                "started_at": "2026-01-01T00:00:00Z", "status": "reserving", "token": "x"})
+        state_file.write_text(json.dumps(state))
+        # launch-gate is unavailable through a python3 wrapper: first finish only, then every call.
+        block = Path(self.tmp.name) / "gate-block"
+        gatebin = Path(self.tmp.name) / "gatebin"
+        gatebin.mkdir()
+        (gatebin / "python3").write_text(
+            f'#!/bin/sh\ncase "$1" in */launch-gate.py) b=$(cat "{block}" 2>/dev/null)\n'
+            '  [ "$b" = all ] && exit 1\n  for a; do [ "$a" = "$b" ] && exit 1; done;; esac\n'
+            f'exec "{Path(sys.executable).resolve()}" "$@"\n')
+        (gatebin / "python3").chmod(0o755)
+        saved = self.env
+        self.env = dict(saved, PATH=f"{gatebin}:{saved['PATH']}")
+        # Listing fails before the reservation id is known, then only finish fails once it is.
+        for blocked, message in (("all", "could not list reservations to settle trial r/t001"),
+                                 ("finish", f"could not finish reservation {reservation}")):
+            block.write_text(blocked)
+            shown = self.call("status", "--run", "r")
+            self.assertIn(message, shown.stderr)
+            self.assertEqual((json.loads(shown.stdout)["settling"], json.loads(shown.stdout)["unscored"]), (["t001"], []))
+            trials = json.loads(state_file.read_text())["trials"]
+            self.assertEqual([(t["id"], t["status"], t["finish_pending"]) for t in trials],
+                             [("t001", "reserving", "prelaunch_error")])
+            self.assertIn("reservations not finished yet", self.trial("C1", "baseline", ok=False).stderr)
+            self.assertIn("never launched", self.score("t001", "invalid", ok=False).stderr)
+        self.assertEqual(self.launches(), [])
+        block.write_text("")
+        self.call("status", "--run", "r")
+        self.env = saved
+        self.assertEqual(json.loads(state_file.read_text())["trials"], [])
+        gate = json.loads(subprocess.run(["python3", str(GATE), "--task-id", self.task, "--worktree", self.worktree,
+                                          "status"], env=self.env, text=True, capture_output=True, check=True).stdout)
+        self.assertEqual([(r["id"], r["status"]) for r in gate["reservations"]], [(reservation, "prelaunch_error")])
+        # A reservation launch-gate does not know (its state was reset) cannot block trials forever.
+        state = json.loads(state_file.read_text())
+        state["trials"].append({"id": "t002", "case": "R1", "arm": "baseline", "run_id": "r-t002", "token": "y",
+                                "started_at": "2026-01-01T00:00:00Z", "status": "reserving",
+                                "reservation_id": "unknown-id", "finish_pending": "prelaunch_error"})
+        state_file.write_text(json.dumps(state))
+        self.assertIn("unknown to launch-gate", self.call("status", "--run", "r").stderr)
+        self.assertEqual(json.loads(state_file.read_text())["trials"], [])
+        self.trial("C1", "baseline")
 
     def start_sleeping_trial(self):
         self.approve(20)

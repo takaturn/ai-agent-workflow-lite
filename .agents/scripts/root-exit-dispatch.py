@@ -5,11 +5,11 @@ import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("root_exit", Path(__file__).with_name("root-exit-check.py"))
 checker = importlib.util.module_from_spec(spec)
@@ -32,7 +32,7 @@ def target(event):
     if not isinstance(cwd, str) or not Path(cwd).is_dir():
         return None
     top = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"],
-                         capture_output=True, text=True, timeout=3)
+                         capture_output=True, text=True, timeout=3, check=False)
     if top.returncode != 0 or not (Path(top.stdout.strip()) / MARKER).is_file():
         return None
     pane = checker.identity(os.environ["HERDR_PANE_ID"])
