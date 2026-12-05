@@ -53,10 +53,11 @@ class ObserverTest(unittest.TestCase):
         return subprocess.run([sys.executable, "-B", str(SCRIPT), *args], capture_output=True, text=True,
                               env=env or self.env, cwd=self.listed, check=False)
 
-    def session(self, folder, sid, rows, raw=()):
+    def session(self, folder, sid, rows, raw=(), cwd=None):
         path = self.projects / folder / f"{sid}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
-        lines = [json.dumps(dict(dict(type="user", sessionId=sid, timestamp=ago(hours=1)), **r)) for r in rows]
+        base = dict(type="user", sessionId=sid, timestamp=ago(hours=1), cwd=str(cwd or self.repo))
+        lines = [json.dumps(dict(base, **r)) for r in rows]
         path.write_text("\n".join(lines + list(raw)) + "\n")
 
     def test_collect_selects_directories_and_utterances(self):
@@ -78,12 +79,18 @@ class ObserverTest(unittest.TestCase):
             dict(text("assistant"), uuid="u12", type="assistant"),
             dict(text("x" * 400), uuid="u13"),
             dict(text("bad uuid"), uuid=["x"], timestamp="0001-01-01T00:00:00Z"),
+            # Without a uuid, two equal utterances are both counted.
+            dict(text("同じ文")), dict(text("同じ文")),
+            # A checkout whose path normalises to the same folder name, and a row without cwd.
+            dict(text("別の checkout"), uuid="u14", cwd=str(self.repo) + "_other"),
+            dict(text("cwd なし"), uuid="u15", cwd=None),
+            dict(text("サブディレクトリ"), uuid="u16", cwd=str(self.repo / "tests")),
         ], raw=["{broken", "[1]"])
         # resume copies an utterance into another file of the same session
         self.session(main, "aaaaaaaa-1-resumed", [dict(text("なぜ規則を守らないの"), uuid="u1",
                                                         sessionId="aaaaaaaa-1")])
         self.session(main + "--herdr-worktrees-feature-issue9", "bbbbbbbb-2", [dict(text("進めて"), uuid="b1")])
-        self.session(name(self.listed), "cccccccc-3", [dict(text("ok"), uuid="c1")])
+        self.session(name(self.listed), "cccccccc-3", [dict(text("ok"), uuid="c1")], cwd=self.listed)
         self.session(main + "-2", "dddddddd-4", [dict(text("sibling"), uuid="d1")])
         self.session("-tmp-" + main, "eeeeeeee-5", [dict(text("subject"), uuid="e1")])
         sub = self.projects / main / "aaaaaaaa-1/subagents"
@@ -102,10 +109,12 @@ class ObserverTest(unittest.TestCase):
         out = json.loads(run.stdout)
         texts = [u["text"] for u in out["utterances"]]
         self.assertEqual(sorted(texts), sorted(["なぜ規則を守らないの", "ありがとう、助かった", "ブロックの発言",
-                                                "x" * 300, "進めて", "ok", "引用: Task from Root とは何か"]))
+                                                "x" * 300, "進めて", "ok", "引用: Task from Root とは何か",
+                                                "同じ文", "同じ文", "サブディレクトリ"]))
         self.assertEqual(out["directories"], 3)
         self.assertEqual(out["sessions"], 3)
-        self.assertEqual(out["counts"], dict(utterances=7, frustration=1, delight=1))
+        self.assertEqual(out["counts"], dict(utterances=10, frustration=1, delight=1))
+        self.assertEqual(out["other_cwd_lines"], 2)
         self.assertEqual(out["skipped_lines"], 5)  # two session lines, three approval lines
         self.assertEqual(out["approvals"], dict(tasks=3, tasks_with_multiple=1, total=4))
         # A worktree under the excluded prefix is never read (here the fixture parent stands in
@@ -134,6 +143,7 @@ class ObserverTest(unittest.TestCase):
         path = config / "projects" / name(self.repo) / "ffffffff-6.jsonl"
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(dict(type="user", sessionId="ffffffff-6", timestamp=ago(hours=1), uuid="f1",
+                                        cwd=str(self.repo),
                                         message=dict(role="user", content="設定の場所"))) + "\n")
         run = self.run_cli("collect", "--days", "7", "--repo", str(self.repo),
                            env=dict(self.env, CLAUDE_CONFIG_DIR=str(config)))

@@ -80,16 +80,26 @@ def git_lines(repo, *args):
     return run.stdout.splitlines()
 
 
-def session_dirs(repo, projects, tmp=TMP):
+def checkouts(repo, tmp=TMP):
+    """Real paths of the main checkout (first) and of its listed worktrees."""
     common = Path(git_lines(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")[0])
-    main = project_name(os.path.realpath(common.parent))
-    names = {main}
+    main = os.path.realpath(common.parent)
+    paths = [main]
     for line in git_lines(repo, "worktree", "list", "--porcelain"):
         if line.startswith("worktree "):
-            names.add(project_name(os.path.realpath(line[len("worktree "):])))
-    if not main.startswith(tmp):
+            path = os.path.realpath(line[len("worktree "):])
+            if path not in paths:
+                paths.append(path)
+    if not project_name(main).startswith(tmp):
         # Evaluation subjects run in copies under /tmp; a /tmp worktree is never read.
-        names = {n for n in names if not n.startswith(tmp)}
+        paths = [p for p in paths if not project_name(p).startswith(tmp)]
+    return main, paths
+
+
+def session_dirs(repo, projects, tmp=TMP):
+    main_path, paths = checkouts(repo, tmp)
+    main = project_name(main_path)
+    names = {project_name(p) for p in paths}
     if not projects.is_dir():
         return []
     found = []
@@ -133,8 +143,17 @@ def parse_time(value):
     return parsed
 
 
-def read_utterances(dirs, since):
-    seen, sessions, items, skipped = set(), set(), [], 0
+def inside(cwd, roots):
+    if not isinstance(cwd, str) or not cwd:
+        return False
+    cwd = os.path.realpath(cwd)
+    return any(cwd == root or cwd.startswith(root.rstrip("/") + "/") for root in roots)
+
+
+def read_utterances(dirs, since, roots=None):
+    """Folder names are normalised paths, so different checkouts can share a folder;
+    with roots given, only rows whose cwd lies inside one of them are counted."""
+    seen, sessions, items, skipped, other = set(), set(), [], 0, 0
     for folder in dirs:
         for path in sorted(folder.glob("*.jsonl")):
             try:
@@ -165,17 +184,21 @@ def read_utterances(dirs, since):
                         continue
                     if when < since:
                         continue
-                    uuid = row.get("uuid")
-                    key = uuid if isinstance(uuid, str) and uuid else (str(row.get("sessionId")), text)
-                    if key in seen:
+                    if roots is not None and not inside(row.get("cwd"), roots):
+                        other += 1
                         continue
-                    seen.add(key)
+                    # Only a uuid identifies a copy (resume); equal texts without one are separate.
+                    uuid = row.get("uuid")
+                    if isinstance(uuid, str) and uuid:
+                        if uuid in seen:
+                            continue
+                        seen.add(uuid)
                     session = str(row.get("sessionId") or path.stem)
                     sessions.add(session)
                     items.append({"date": day, "session": session[:8],
                                   "text": text[:EXCERPT], "signals": signals(text), "_at": when})
     items.sort(key=lambda item: item.pop("_at"))
-    return items, len(sessions), skipped
+    return items, len(sessions), skipped, other
 
 
 def approvals(root, since):
@@ -208,7 +231,7 @@ def collect(args):
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     projects = Path(args.projects_dir or config / "projects")
     dirs = session_dirs(Path(args.repo), projects)
-    items, sessions, skipped = read_utterances(dirs, since)
+    items, sessions, skipped, other = read_utterances(dirs, since, checkouts(Path(args.repo))[1])
     approval, approval_skipped = approvals(root, since)
     print(json.dumps({
         "period": {"days": args.days, "since": since.isoformat(), "until": now.isoformat()},
@@ -216,7 +239,7 @@ def collect(args):
         "counts": {"utterances": len(items),
                    "frustration": sum(1 for i in items if i["signals"]["frustration"]),
                    "delight": sum(1 for i in items if i["signals"]["delight"])},
-        "approvals": approval, "skipped_lines": skipped + approval_skipped,
+        "approvals": approval, "skipped_lines": skipped + approval_skipped, "other_cwd_lines": other,
         "utterances": items}, ensure_ascii=False, indent=1))
     return 0
 

@@ -50,7 +50,7 @@ SPEC: Issue #111。7日ごとに、セッションでのユーザーの不満と
 
 ## スクリプトの範囲
 
-- 読むのは、Claude Code のセッション記録（`$CLAUDE_CONFIG_DIR/projects/` の下。`CLAUDE_CONFIG_DIR` がなければ `~/.claude/projects/` の下）のうち、main の checkout と一致する名前、その名前に `--herdr-worktrees-` を続けた名前で始まるもの、`git worktree list` の各パスと一致する名前のディレクトリである。`/tmp` の下の作業ツリーは読まない（評価の被験者のため）。
+- 読むのは、Claude Code のセッション記録（`$CLAUDE_CONFIG_DIR/projects/` の下。`CLAUDE_CONFIG_DIR` がなければ `~/.claude/projects/` の下）のうち、main の checkout と一致する名前、その名前に `--herdr-worktrees-` を続けた名前で始まるもの、`git worktree list` の各パスと一致する名前のディレクトリである。`/tmp` の下の作業ツリーは読まない（評価の被験者のため）。ディレクトリの名前はパスを正規化したもので、別の checkout と重なることがある。そのため、各行の `cwd` が main の checkout か作業ツリーの中にある発言だけを数え、外の行の数を `other_cwd_lines` に出す。重複は `uuid` が同じ発言だけを除き、`uuid` のない発言は本文が同じでも別に数える。
 - 発言とするのは、`type` が `user` で本文が文字列か `text` のブロックの行である。`tool_result`、`isSidechain`・`isMeta`・`isCompactSummary` が真の行、中断の印、子へのタスク文（`Task from Root` で始まる本文）は除く。resume で複製された発言は `uuid` で1回と数える。
 - 限界: Claude Code は長いパスから作った名前を切り詰め、ハッシュを付けることがある。名前の長い作業ツリーの記録は読めないことがある。
 - 起動の承認の数は、状態のディレクトリにあるすべてのタスクの記録から数える。リポジトリでは絞らない。
