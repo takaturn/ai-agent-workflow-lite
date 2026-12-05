@@ -77,6 +77,7 @@ class ObserverTest(unittest.TestCase):
             dict(text("古い発言"), uuid="u11", timestamp=ago(days=10)),
             dict(text("assistant"), uuid="u12", type="assistant"),
             dict(text("x" * 400), uuid="u13"),
+            dict(text("bad uuid"), uuid=["x"], timestamp="0001-01-01T00:00:00Z"),
         ], raw=["{broken", "[1]"])
         # resume copies an utterance into another file of the same session
         self.session(main, "aaaaaaaa-1-resumed", [dict(text("なぜ規則を守らないの"), uuid="u1",
@@ -146,7 +147,7 @@ class ObserverTest(unittest.TestCase):
                                ([1], True), (dict(version=1, reviewed_at=now.isoformat()), False)):
             record.write_text(json.dumps(value))
             self.assertEqual(observer.review_due(record.parents[1], now), due_now, value)
-        for bad in (["collect", "--days", "0"], ["mark"]):
+        for bad in (["collect", "--days", "0"], ["collect", "--projects-dir", str(self.projects)], ["mark"]):
             run = self.run_cli(*bad, env=dict(self.env, XDG_STATE_HOME=""))
             self.assertEqual(run.returncode, 1, bad)
         # Any failure: no output, exit code 0.

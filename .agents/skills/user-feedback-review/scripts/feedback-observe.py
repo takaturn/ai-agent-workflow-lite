@@ -149,18 +149,20 @@ def read_utterances(dirs, since):
                         continue
                     try:
                         when = parse_time(row.get("timestamp"))
-                    except (ValueError, TypeError):
+                        day = when.astimezone().date().isoformat()
+                    except (ValueError, TypeError, OverflowError):
                         skipped += 1
                         continue
                     if when < since:
                         continue
-                    key = row.get("uuid") or (row.get("sessionId"), row.get("timestamp"), text)
+                    uuid = row.get("uuid")
+                    key = uuid if isinstance(uuid, str) and uuid else (str(row.get("sessionId")), text)
                     if key in seen:
                         continue
                     seen.add(key)
                     session = str(row.get("sessionId") or path.stem)
                     sessions.add(session)
-                    items.append({"date": when.astimezone().date().isoformat(), "session": session[:8],
+                    items.append({"date": day, "session": session[:8],
                                   "text": text[:EXCERPT], "signals": signals(text), "_at": when})
     items.sort(key=lambda item: item.pop("_at"))
     return items, len(sessions), skipped
@@ -171,7 +173,12 @@ def approvals(root, since):
     base = Path(root) / "launch-gate"
     if base.is_dir():
         for path in sorted(base.glob("*/plan-confirmations.jsonl")):
-            with open(path, encoding="utf-8", errors="replace") as handle:
+            try:
+                handle = open(path, encoding="utf-8", errors="replace")  # noqa: SIM115
+            except OSError:
+                skipped += 1
+                continue
+            with handle:
                 for line in handle:
                     try:
                         when = parse_time(json.loads(line).get("confirmed_at"))
@@ -208,9 +215,13 @@ def mark(_args):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
     data = json.dumps({"version": 1, "reviewed_at": datetime.now(timezone.utc).isoformat()}) + "\n"
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
-        handle.write(data)
-    tmp.replace(path)
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(tmp, flags, 0o600), "w") as handle:
+            handle.write(data)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
     print(f"recorded {path}")
     return 0
 
