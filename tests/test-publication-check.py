@@ -100,11 +100,21 @@ class PublicationTest(unittest.TestCase):
         # A new case: help is unrelated to the existing cases' fixtures (tests/README.md rule 2).
         # Any -h/--help before -- prints usage and exits 0, even as an option value; nothing is checked or sent.
         for args in (['--help'], ['prepare', '-h'], ['prepare', '--target', '-h']):
-            result = subprocess.run([sys.executable, str(GATE), *args], env=self.env, cwd=self.root,
-                                    capture_output=True, text=True, check=False)
-            self.assertEqual(result.returncode, 0, args)
-            for text in ('follows --', '--receipt'):
-                self.assertIn(text, result.stdout, args)
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, str(GATE), *args], env=self.env, cwd=self.root,
+                                        capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, 0)
+                for text in ('follows --', '--receipt', 'python3 .agents/scripts/publication-check.py prepare'):
+                    self.assertIn(text, result.stdout)
+        # Help before -- also wins over a full call: no receipt is written and the command is not run.
+        for mode, extra in (('prepare', ['--context-reviewed', '-h']), ('publish', ['--receipt', '-h'])):
+            with self.subTest(mode=mode):
+                result = self.invoke(mode, *extra)
+                self.assertEqual(result.returncode, 0)
+                self.assertIn('follows --', result.stdout)
+                self.assertEqual(result.stderr, '')
+                self.assertFalse(self.marker.exists())
+                self.assertEqual(list((self.root/'state').rglob('receipt-*.json')), [])
         # Without -- and without help the existing error stays.
         result = subprocess.run([sys.executable, str(GATE), 'prepare', '--policy-root', str(self.policy.work),
             '--target', 'fixture:local', '--file', str(self.body), '--context-reviewed'],
@@ -112,14 +122,14 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn('separate publication command with --', result.stderr)
         # After -- a --help belongs to the publication command, which receives it.
-        command = [sys.executable, '-c', 'from pathlib import Path; import sys; Path(sys.argv[1]).write_text(sys.argv[2])',
-                   str(self.marker), '--help']
+        command = [sys.executable, '-c', 'from pathlib import Path; import sys; Path(sys.argv[1]).write_text(" ".join(sys.argv[2:]))',
+                   str(self.marker), '--help', '-h']
         prepared = self.invoke('prepare', '--context-reviewed', command=command)
         self.assertEqual(prepared.returncode, 0, prepared.stderr)
         self.assertNotIn('follows --', prepared.stdout)
         published = self.invoke('publish', '--receipt', prepared.stdout.strip(), command=command)
         self.assertEqual(published.returncode, 0, published.stderr)
-        self.assertEqual(self.marker.read_text(), '--help')
+        self.assertEqual(self.marker.read_text(), '--help -h')
 
     def test_unreviewed_and_missing_receipt_block(self):
         self.assertNotEqual(self.invoke('prepare').returncode, 0)
