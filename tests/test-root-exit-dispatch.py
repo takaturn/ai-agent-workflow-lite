@@ -2,11 +2,11 @@
 """Model-free tests of the user-level SessionStart/Stop dispatcher."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 BASE = Path(__file__).resolve().parents[1]
@@ -33,7 +33,7 @@ class DispatchTest(unittest.TestCase):
                      session_id="session-a", cwd=str(cwd or self.repo),
                      turn_id="turn-a", stop_hook_active=active)
         run = subprocess.run([sys.executable, "-B", str(SCRIPT), mode], input=json.dumps(event),
-                             capture_output=True, text=True, env=env or self.env)
+                             capture_output=True, text=True, env=env or self.env, check=False)
         self.assertEqual(run.returncode, 0, run.stderr)
         return json.loads(run.stdout)
 

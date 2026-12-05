@@ -5,8 +5,8 @@ import importlib.util
 import json
 import os
 import subprocess
-from pathlib import Path
 import sys
+from pathlib import Path
 
 LIMIT = 262144
 STOPS = ("explicit_stop", "task_budget")
@@ -52,7 +52,7 @@ def state_root():
         ancestor = ancestor.parent
     # Runtime data must stay outside Git so declarations are never staged or published.
     probe = subprocess.run(["git", "-C", str(ancestor), "rev-parse", "--show-toplevel"],
-                           capture_output=True, timeout=3)
+                           capture_output=True, timeout=3, check=False)
     require(probe.returncode != 0)
     return root / "ai-agent-workflow-lite"
 

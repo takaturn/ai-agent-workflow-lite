@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Native hook tests using actual local pushes to disposable bare repositories."""
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
 INSTALL = BASE/'.agents/scripts/install-gitleaks-hook.py'
@@ -40,7 +40,7 @@ class HookTest(unittest.TestCase):
                         GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
 
     def process(self, command, **kwargs):
-        return subprocess.run(command, env=self.env, text=True, capture_output=True, **kwargs)
+        return subprocess.run(command, env=self.env, text=True, capture_output=True, **kwargs, check=False)
 
     def git(self, *args, cwd=None):
         return self.process(['git',*args],cwd=cwd or self.work)
@@ -169,7 +169,7 @@ class HookTest(unittest.TestCase):
                'committer Fixture <fixture@example.invalid> 1700000000 +0000\n'
                'x-private fixture-sensitive\n\npublic commit message\n')
         result = subprocess.run(['git', 'hash-object', '-t', 'commit', '-w', '--stdin'],
-            input=raw, cwd=self.work, env=self.env, text=True, capture_output=True)
+            input=raw, cwd=self.work, env=self.env, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0)
         oid = result.stdout.strip()
         pushed = self.push(oid+':refs/heads/main')

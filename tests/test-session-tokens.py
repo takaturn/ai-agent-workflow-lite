@@ -18,7 +18,7 @@ CWD = "/work/tree"
 
 def iso(epoch):
     # Keep milliseconds like real records; truncating to seconds made start-window cases flaky.
-    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(epoch)) + ".%03dZ" % int((epoch % 1) * 1000)
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(epoch)) + f".{int((epoch % 1) * 1000):03d}Z"
 
 
 class SessionTokens(unittest.TestCase):
@@ -154,7 +154,7 @@ class SessionResult(unittest.TestCase):
         out.unlink(missing_ok=True)
         proc = subprocess.run([sys.executable, "-I", str(RESULT), "--provider", provider, "--cwd", cwd,
                                "--since", str(self.since), "--out", str(out)],
-                              input=task, env=self.env, capture_output=True, text=True)
+                              input=task, env=self.env, capture_output=True, text=True, check=False)
         if proc.returncode == 0:
             self.assertEqual(oct(out.stat().st_mode & 0o777), "0o600")
             self.assertEqual(int(proc.stdout), out.stat().st_size)

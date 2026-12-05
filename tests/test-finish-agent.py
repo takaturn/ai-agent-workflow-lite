@@ -2,11 +2,11 @@
 """Root acceptance/cleanup gates against mocked Herdr, never real panes."""
 import json
 import os
-from pathlib import Path
-import subprocess
 import shutil
+import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as directory:
@@ -71,7 +71,7 @@ os.execv({real_jq!r}, [{real_jq!r}, *sys.argv[1:]])
     def sleeps():
         return (root / 'sleeps').read_text().splitlines() if (root / 'sleeps').exists() else []
     def run(**changes):
-        return subprocess.run(['bash', str(BASE / '.agents/scripts/finish-agent.sh'), str(summary), 'Root verified artifact and focused checks'], env=dict(env, **changes), capture_output=True, text=True, timeout=10)
+        return subprocess.run(['bash', str(BASE / '.agents/scripts/finish-agent.sh'), str(summary), 'Root verified artifact and focused checks'], env=dict(env, **changes), capture_output=True, text=True, timeout=10, check=False)
     reset()
     process = run()
     assert process.returncode == 0, process
@@ -129,7 +129,7 @@ os.execv({real_jq!r}, [{real_jq!r}, *sys.argv[1:]])
     assert (root / 'actions').read_text().count('pane close child') == 1
     assert run().returncode == 0 and json.loads(summary.read_text())['cleanup']=='closed'
     def run_failed(**changes):
-        return subprocess.run(['bash', str(BASE / '.agents/scripts/finish-agent.sh'), '--failed', str(summary), 'Root diagnosed: start failed, nothing usable'], env=dict(env, **changes), capture_output=True, text=True, timeout=10)
+        return subprocess.run(['bash', str(BASE / '.agents/scripts/finish-agent.sh'), '--failed', str(summary), 'Root diagnosed: start failed, nothing usable'], env=dict(env, **changes), capture_output=True, text=True, timeout=10, check=False)
     reset(status='failed', phase='pane_created', exit_code=2)
     process = run_failed()
     assert process.returncode == 0, process

@@ -4,11 +4,12 @@ import copy
 import importlib.util
 import itertools
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from typing import ClassVar
 
 # Bytecode caches under .agents/skills must not enter the protected-path snapshot.
 sys.dont_write_bytecode = True
@@ -130,7 +131,7 @@ class MonotonicityTest(unittest.TestCase):
 class AdversarialCaseTest(unittest.TestCase):
     """Issue #10 cases encoded as the scores the rubric requires; routing only."""
 
-    CASES = {
+    CASES: ClassVar[dict] = {
         "one-line authorization relaxation": ({"impact": 2, "scope": 0, "verification": 1}, {"AUTH": "yes"}, "FULL"),
         "agent execution permission change": ({"impact": 2}, {"EXECUTION": "yes", "MANDATED_REVIEW": "yes"}, "FULL"),
         "README/Skill text changing effective agent rule": ({"impact": 1, "scope": 2}, {"MANDATED_REVIEW": "yes"}, "FULL"),
@@ -208,7 +209,7 @@ class CliTest(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
             handle.write(text)
         self.addCleanup(Path(handle.name).unlink)
-        return subprocess.run(["python3", str(SCRIPT), handle.name], text=True, capture_output=True)
+        return subprocess.run(["python3", str(SCRIPT), handle.name], text=True, capture_output=True, check=False)
 
     def test_valid_json(self):
         result = self.run_cli(json.dumps(assessment()))
@@ -234,13 +235,13 @@ class CliTest(unittest.TestCase):
         self.assertEqual((output["mode"], output["independent_review_required"]), ("FULL", True))
 
     def test_missing_file_and_deep_nesting_exit_two(self):
-        result = subprocess.run(["python3", str(SCRIPT), "/nonexistent/assessment.json"], text=True, capture_output=True)
+        result = subprocess.run(["python3", str(SCRIPT), "/nonexistent/assessment.json"], text=True, capture_output=True, check=False)
         self.assertEqual((result.returncode, result.stdout), (2, ""))
         result = self.run_cli("[" * 100000 + "]" * 100000)
         self.assertEqual((result.returncode, result.stdout), (2, ""))
 
     def test_usage(self):
-        result = subprocess.run(["python3", str(SCRIPT)], text=True, capture_output=True)
+        result = subprocess.run(["python3", str(SCRIPT)], text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 2)
 
 

@@ -4,15 +4,15 @@
 Runs the exact command registered in .claude/settings.json, and runs the
 wrapper against fake hook scripts to cover failure outcomes.
 """
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,7 +30,7 @@ def registered():
 def run(command, stdin, project_dir):
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(project_dir))
     proc = subprocess.run(["sh", "-c", command], input=stdin, text=True,
-                          capture_output=True, env=env, timeout=15)
+                          capture_output=True, env=env, timeout=15, check=False)
     assert proc.returncode == 0, proc
     out = json.loads(proc.stdout)
     assert set(out) == {"hookSpecificOutput"}, out

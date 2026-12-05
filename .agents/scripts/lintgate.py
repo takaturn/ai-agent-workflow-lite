@@ -6,12 +6,12 @@ rule names, counts and digests leave this module.
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import signal
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 from pubtext import Blocked, classify
 
@@ -83,7 +83,7 @@ def run_textlint(data, config):
         try:
             entries = json.loads(out.read_text(encoding='utf-8'))
             if not isinstance(entries, list):
-                raise ValueError
+                raise ValueError  # noqa: TRY004 -- handled with the other malformed-output errors below
             return [(int(m['line']), str(m['ruleId']).rsplit('/', 1)[-1])
                     for e in entries for m in e['messages']], None
         except (ValueError, KeyError, TypeError):

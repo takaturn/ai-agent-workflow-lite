@@ -11,7 +11,6 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
@@ -21,6 +20,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
@@ -136,7 +136,7 @@ class Task:
         if inside(self.dir, self.worktree):
             fail("eval state must be outside the worktree")
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        lock = open(self.dir / ".lock", "a+b")
+        lock = open(self.dir / ".lock", "a+b")  # noqa: SIM115 -- held until the process exits; a with block would release it
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -164,35 +164,82 @@ class Task:
         """Run launch-gate; a timeout becomes a failed result instead of an exception."""
         command = ["python3", str(GATE), "--task-id", self.task_id, "--worktree", str(self.worktree), *args]
         try:
-            return subprocess.run(command, text=True, capture_output=True, timeout=GATE_TIMEOUT, stdin=subprocess.DEVNULL)
+            return subprocess.run(command, text=True, capture_output=True, timeout=GATE_TIMEOUT, stdin=subprocess.DEVNULL, check=False)
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess(command, 124, "", "launch-gate timed out")
 
     def finish(self, trial, outcome):
+        """Finish the trial's reservation; on failure keep it pending so the next command retries."""
         result = self.gate("finish", "--reservation-id", trial["reservation_id"], "--outcome", outcome)
         if result.returncode != 0:
-            trial["finish_error"] = result.stderr.strip()[:500]
+            # finish is not idempotent: an earlier call may have finished it before its reply was lost.
+            # A reservation absent from a successful listing has nothing left to finish.
+            listed = self.gate("status")
+            try:
+                items = json.loads(listed.stdout).get("reservations", []) if listed.returncode == 0 else None
+            except (ValueError, AttributeError):
+                items = None
+            if items is not None and not any(r.get("id") == trial["reservation_id"]
+                                             and r.get("status") == "reserved" for r in items):
+                if not any(r.get("id") == trial["reservation_id"] for r in items):
+                    print(f"reservation {trial['reservation_id']} is unknown to launch-gate; nothing to finish",
+                          file=sys.stderr)
+                result = listed
+        if result.returncode == 0:
+            trial.pop("finish_pending", None)
+            trial.pop("finish_error", None)
+            return True
+        trial["finish_pending"] = outcome
+        trial["finish_error"] = result.stderr.strip()[:500]
+        print(f"could not finish reservation {trial['reservation_id']} ({outcome}); the next command retries: "
+              + trial["finish_error"], file=sys.stderr)
+        return False
 
     def recover(self):
         """Settle trials left by a killed command.
 
         'reserving': killed around reserve; finish any reservation it got and drop the record.
         'running': killed while the subject ran; the trial becomes invalid (interrupted).
+        A reservation that launch-gate could not finish (or list) keeps its record with
+        'finish_pending'; every later command retries it and `trial` refuses until it is done.
         """
         reserved = None
         for name in self.runs():
             state = self.load(name)
             changed = False
             for trial in list(state["trials"]):
-                if trial["status"] == "reserving":
+                if trial.get("finish_pending") and trial["status"] != "reserving":
+                    self.finish(trial, trial["finish_pending"])
+                    changed = True
+                elif trial["status"] == "reserving":
+                    changed = True
+                    if trial.get("reservation_id"):
+                        if self.finish(trial, "prelaunch_error"):
+                            state["trials"].remove(trial)
+                        continue
                     if reserved is None:
                         result = self.gate("status")
-                        reserved = json.loads(result.stdout).get("reservations", []) if result.returncode == 0 else []
-                    for item in reserved:
-                        if item.get("run_id") == trial["run_id"] and item.get("status") == "reserved":
-                            self.finish(dict(trial, reservation_id=item["id"]), "prelaunch_error")
+                        try:
+                            reserved = json.loads(result.stdout).get("reservations", []) if result.returncode == 0 else None
+                        except (ValueError, AttributeError):
+                            reserved = None
+                        if reserved is None:
+                            trial["finish_pending"] = "prelaunch_error"
+                            print(f"could not list reservations to settle trial {name}/{trial['id']}; "
+                                  "the next command retries", file=sys.stderr)
+                            continue
+                    items = [item for item in reserved
+                             if item.get("run_id") == trial["run_id"] and item.get("status") == "reserved"]
+                    if len(items) > 1:
+                        trial["finish_pending"] = "prelaunch_error"
+                        print(f"trial {name}/{trial['id']} matches several reservations; settle them with launch-gate",
+                              file=sys.stderr)
+                        continue
+                    if items:
+                        trial["reservation_id"] = items[0]["id"]
+                        if not self.finish(trial, "prelaunch_error"):
+                            continue
                     state["trials"].remove(trial)
-                    changed = True
                 elif trial["status"] == "running":
                     # The subject runs in its own session and can outlive a killed parent: stop it first.
                     pid, token = trial.get("pid"), trial.get("token")
@@ -207,7 +254,8 @@ class Task:
                             and "orphan_stop_error" not in trial:
                         shutil.rmtree(work, ignore_errors=True)
                     trial.update(status="interrupted", verdict="invalid", code="interrupted",
-                                 reason="eval-run.py ended before the trial finished", scored_at=now())
+                                 reason="eval-run.py ended before the trial finished", scored_at=now(),
+                                 finish_pending="interrupted")
                     self.finish(trial, "interrupted")
                     changed = True
                     print(f"recovered interrupted trial {name}/{trial['id']}", file=sys.stderr)
@@ -317,7 +365,7 @@ def cmd_init(task, args):
 
 
 def tally(state, cid, arm):
-    rows = [t for t in state["trials"] if t["case"] == cid and t["arm"] == arm]
+    rows = [t for t in state["trials"] if t["case"] == cid and t["arm"] == arm and t["status"] != "reserving"]
     count = {v: sum(t.get("verdict") == v for t in rows) for v in ("pass", "fail", "invalid")}
     count["launched"] = len(rows)
     return count
@@ -331,7 +379,8 @@ def repro_state(state, cid):
     need = case["repro_failures"]
     if c["fail"] >= need:
         return "reproduced"
-    if any(t["case"] == cid and t["arm"] == "baseline" and "verdict" not in t for t in state["trials"]):
+    if any(t["case"] == cid and t["arm"] == "baseline" and "verdict" not in t and t["status"] != "reserving"
+           for t in state["trials"]):
         return "pending"
     valid_left = case["trials"] - c["pass"] - c["fail"]
     launches_left = case["trials"] + state["invalid_rerun_limit"] - c["launched"]
@@ -380,7 +429,12 @@ def cmd_trial(task, args):
     case = state["cases"].get(args.case)
     if case is None or args.arm not in case["arms"]:
         fail("unknown case or arm")
-    pending = [t["id"] for t in state["trials"] if "verdict" not in t]
+    unfinished = [f"{name}/{t['id']}" for name in task.runs() for t in task.load(name)["trials"]
+                  if t.get("finish_pending")]
+    if unfinished:
+        fail("reservations not finished yet (launch-gate failed); rerun any command once launch-gate works: "
+             + ", ".join(unfinished))
+    pending = [t["id"] for t in state["trials"] if "verdict" not in t and t["status"] != "reserving"]
     if pending:
         fail("score the unscored trial(s) first: " + ", ".join(pending))
     if case["kind"] == "repro" and args.arm != "baseline":
@@ -417,15 +471,24 @@ def cmd_trial(task, args):
     task.save(state)
 
     def abandon(message):
-        state["trials"].remove(trial)
-        task.save(state)
+        # Save the intent first: a kill during finish leaves a placeholder for recover(), not a running trial.
+        trial["status"] = "reserving"
         if trial.get("reservation_id"):
-            task.finish(trial, "prelaunch_error")
+            trial["finish_pending"] = "prelaunch_error"
+            task.save(state)
+        if not trial.get("reservation_id") or task.finish(trial, "prelaunch_error"):
+            state["trials"].remove(trial)
+        task.save(state)
         fail(message)
 
     reserved = task.gate("reserve", "--provider", "claude", "--model", state["model"], "--path", "run-eval",
                          "--run-id", trial["run_id"])
-    if reserved.returncode != 0:
+    if reserved.returncode not in (0, 2):  # 2 is launch-gate's clean refusal; 124 is a timeout
+        # The reservation may exist without its id: keep the placeholder so recover() finds it by run_id.
+        trial["finish_pending"] = "prelaunch_error"
+        task.save(state)
+        fail("launch-gate did not answer the reservation; no subject launched. The next command settles it.")
+    if reserved.returncode == 2:
         abandon("launch-gate refused; no subject launched: " + reserved.stderr.strip())
     trial.update(reservation_id=reserved.stdout.strip(), status="running")
     task.save(state)
@@ -479,8 +542,10 @@ def cmd_trial(task, args):
                     pass
                 proc.wait()
                 shutil.rmtree(work, ignore_errors=True)
+                # finish_pending first: a kill during finish leaves the retry recorded.
                 trial.update(status="interrupted", verdict="invalid", code="interrupted",
-                             reason=f"eval-run.py was interrupted ({error.__class__.__name__})", scored_at=now())
+                             reason=f"eval-run.py was interrupted ({error.__class__.__name__})", scored_at=now(),
+                             finish_pending="interrupted")
                 task.save(state)
                 task.finish(trial, "interrupted")
                 task.save(state)
@@ -499,9 +564,10 @@ def cmd_trial(task, args):
           and result.get("subtype") == "success")
     # Save the outcome before returning the slot, so a failure there cannot turn it into "interrupted".
     trial.update(status=outcome, exit_code=code, seconds=seconds, completed=ok, workdir_changed=changed,
-                 tools=tools, result_subtype=(result or {}).get("subtype"), finished_at=now())
+                 tools=tools, result_subtype=(result or {}).get("subtype"), finished_at=now(),
+                 finish_pending="returned" if outcome == "returned" else "failed")
     task.save(state)
-    task.finish(trial, "returned" if outcome == "returned" else "failed")
+    task.finish(trial, trial["finish_pending"])
     task.save(state)
     print(json.dumps({"trial": trial_id, "case": args.case, "arm": args.arm, "status": outcome,
                       "completed": ok, "workdir_changed": changed, "seconds": seconds,
@@ -518,14 +584,15 @@ def cmd_score(task, args):
         fail("unknown trial")
     if "verdict" in trial:
         fail("trial already scored; scores cannot be rewritten")
+    if trial["status"] == "reserving":
+        fail("trial never launched; its reservation is still being settled")
     if not args.reason.strip():
         fail("a reason is required")
     if not trial.get("completed") and args.verdict != "invalid":
         fail("a trial that did not complete normally can only be invalid (execution failure, not a task failure)")
-    if args.verdict == "invalid" and trial.get("completed"):
-        if args.code not in state["invalid_reasons"]:
-            fail("invalidating a completed trial needs a reason code fixed at init: "
-                 + (", ".join(state["invalid_reasons"]) or "none were fixed"))
+    if args.verdict == "invalid" and trial.get("completed") and args.code not in state["invalid_reasons"]:
+        fail("invalidating a completed trial needs a reason code fixed at init: "
+             + (", ".join(state["invalid_reasons"]) or "none were fixed"))
     if args.code and args.verdict != "invalid":
         fail("--code is only for invalid")
     trial.update(verdict=args.verdict, reason=args.reason, code=args.code, scored_at=now())
@@ -542,7 +609,8 @@ def cmd_status(task, args):
                              "arms": {arm: dict(planned=case["trials"], **tally(state, cid, arm)) for arm in case["arms"]}}
     out["invalid"] = [{"trial": t["id"], "case": t["case"], "arm": t["arm"], "code": t.get("code"), "reason": t.get("reason")}
                       for t in state["trials"] if t.get("verdict") == "invalid"]
-    out["unscored"] = [t["id"] for t in state["trials"] if "verdict" not in t]
+    out["unscored"] = [t["id"] for t in state["trials"] if "verdict" not in t and t["status"] != "reserving"]
+    out["settling"] = [t["id"] for t in state["trials"] if t["status"] == "reserving"]
     print(json.dumps(out, indent=2, ensure_ascii=False))
 
 

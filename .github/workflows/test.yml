@@ -55,6 +55,20 @@ jobs:
             bash -n "$script"
           done
 
+  # Lint with the latest ruff (Issue #101); rules and target Python are in ruff.toml.
+  ruff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv and the latest ruff
+        # The runner image may lack uv; pipx is preinstalled. ~/.local/bin is added in case pipx uses it.
+        run: |
+          command -v uvx || pipx install uv
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          PATH="$HOME/.local/bin:$PATH" uvx ruff@latest --version
+      - name: Ruff check
+        run: uvx ruff@latest check --output-format github .
+
   # Informational only: the human merge is the gate (Issue #85).
   protected-changes:
     if: github.event_name == 'pull_request'
@@ -83,7 +97,7 @@ jobs:
 
   # Informational only (tests/README.md): never fails the workflow.
   step-times:
-    needs: [guards, herdr]
+    needs: [guards, herdr, ruff]
     if: always()
     continue-on-error: true
     runs-on: ubuntu-latest

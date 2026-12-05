@@ -4,14 +4,14 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lintgate  # noqa: E402
+import lintgate
 
 
 def digest(data):
@@ -89,7 +89,7 @@ def state_dir():
     while not ancestor.exists():
         ancestor = ancestor.parent
     probe = subprocess.run(['git', '-C', str(ancestor), 'rev-parse', '--show-toplevel'],
-                           capture_output=True)
+                           capture_output=True, check=False)
     if probe.returncode == 0:
         raise ValueError('state home must be outside Git worktrees')
     dest = root/'ai-agent-workflow-lite'/'publication-check'
@@ -107,7 +107,7 @@ def scan(payloads):
             result = subprocess.run(['gitleaks', 'stdin', '--no-banner', '--redact=100',
                 '--ignore-gitleaks-allow', '--gitleaks-ignore-path', tmp+'/no-ignore',
                 '--timeout', '30'], input=payload, capture_output=True, cwd=tmp, env=env,
-                timeout=35)
+                timeout=35, check=False)
             if result.returncode != 0:
                 raise ValueError('secret scan detected a candidate or failed; publication blocked')
 
@@ -119,7 +119,7 @@ def protected_snapshot(root):
     """Digest of every protected file in the policy root's working tree."""
     value = json.loads((root/POLICY).read_bytes())
     if not isinstance(value, dict):
-        raise ValueError('invalid protected path policy')
+        raise ValueError('invalid protected path policy')  # noqa: TRY004 -- a malformed policy is rejected as a value, like the checks below
     paths = value.get('protected_paths')
     if value.get('version') != 1 or not isinstance(paths, list) or not paths:
         raise ValueError('invalid protected path policy')

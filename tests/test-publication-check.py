@@ -3,12 +3,12 @@
 import hashlib
 import json
 import os
-from pathlib import Path
-import subprocess
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1]/'.agents/scripts/publication-check.py'
 POLICY = GATE.parents[1]/'config/publication-policy.json'
@@ -53,7 +53,7 @@ class PublicationTest(unittest.TestCase):
     def invoke(self, mode, *extra, command=None):
         return subprocess.run([sys.executable, str(GATE), mode, '--policy-root', str(self.policy.work), '--target', 'fixture:local',
             '--file', str(self.body), *extra, '--', *(command or self.command)],
-            env=self.env, cwd=self.root, capture_output=True, text=True)
+            env=self.env, cwd=self.root, capture_output=True, text=True, check=False)
 
     def prepare(self):
         result = self.invoke('prepare', '--context-reviewed')
@@ -92,7 +92,7 @@ class PublicationTest(unittest.TestCase):
                 root = self.policy.work
             result = subprocess.run([sys.executable, str(GATE), 'prepare', '--policy-root', str(root),
                 '--target', 'fixture:local', '--file', str(self.body), '--context-reviewed', '--', *self.command],
-                env=self.env, cwd=self.root, capture_output=True, text=True)
+                env=self.env, cwd=self.root, capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 2, root)
             self.assertIn('publication blocked', result.stderr)
 
@@ -299,10 +299,10 @@ class LintGateTest(PublicationTest):
         self.assertTrue(self.marker.exists())
 
     def test_clean_body_and_bodiless_commands(self):
-        path, lint = self.receipt(self.lint())
+        _path, lint = self.receipt(self.lint())
         self.assertEqual((lint['mode'], lint['findings']), ('checked', 0))
-        resolve = ['gh', 'api', 'graphql', '-f', 'query=\n  mutation($id: ID!) {\n    resolveReviewThread('
-                   'input: {threadId: $id}) {\n      thread { id isResolved }\n    }\n  }', '-f', 'id=PRRT_x']
+        resolve = ['gh', 'api', 'graphql', '-f', ('query=\n  mutation($id: ID!) {\n    resolveReviewThread('
+                   'input: {threadId: $id}) {\n      thread { id isResolved }\n    }\n  }'), '-f', 'id=PRRT_x']
         for command in (['gh', 'label', 'create', 'x'], resolve, ['gh', 'pr', 'review', '5', '-c'],
                         ['git', 'push', 'gh', 'HEAD:x'], ['gh', 'pr', 'comment', '5', '--delete-last', '--yes']):
             self.assertEqual(self.receipt(self.lint(command=command))[1], {'mode': 'not-required'}, command)
@@ -389,7 +389,7 @@ class PublishRouteHookTest(unittest.TestCase):
 
     def hook(self, payload, project=ROOT):
         proc = subprocess.run(['sh', '-c', self.command], input=payload, text=True, capture_output=True,
-                              env=dict(os.environ, CLAUDE_PROJECT_DIR=str(project)), timeout=15)
+                              env=dict(os.environ, CLAUDE_PROJECT_DIR=str(project)), timeout=15, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout)['hookSpecificOutput']['permissionDecision'] if proc.stdout.strip() else 'allow'
 
