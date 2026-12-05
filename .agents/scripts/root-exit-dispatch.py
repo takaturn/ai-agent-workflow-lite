@@ -173,6 +173,22 @@ def stop(event, session, pane, root):
     return output
 
 
+def review_notice(root):
+    """One extra SessionStart line when the feedback review is due (Issue #111). Not used for Stop.
+
+    `root` comes from target(), so no further git call is made within the 5-second hook limit.
+    Any failure to load or call the observer leaves the existing text unchanged.
+    """
+    try:
+        path = Path(__file__).resolve().parents[1] / "skills/user-feedback-review/scripts/feedback-observe.py"
+        spec = importlib.util.spec_from_file_location("feedback_observe", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return "\n" + module.NOTICE if module.review_due(root) else ""
+    except (Exception, SystemExit):  # noqa: BLE001 - the notice must never break SessionStart
+        return ""
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) == 2 else None
     try:
@@ -192,7 +208,7 @@ def main():
         except OSError:
             pass
         return emit({"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                            "additionalContext": guide(path, session)}})
+                                            "additionalContext": guide(path, session) + review_notice(root)}})
     if mode != "stop" or event.get("hook_event_name") != "Stop":
         return emit({})
     try:

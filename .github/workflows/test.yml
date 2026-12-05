@@ -23,6 +23,8 @@ jobs:
         run: python3 tests/test-review-depth-router.py
       - name: Claude Code skill symlinks (model-free)
         run: python3 tests/test-skill-links.py
+      - name: User feedback observer (model-free)
+        run: python3 tests/test-feedback-observe.py
 
   # Delegation and Herdr lifecycle against mocks; no extra packages.
   herdr:

@@ -11,6 +11,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 BASE = Path(__file__).resolve().parents[1]
 SCRIPT = BASE / ".agents/scripts/root-exit-dispatch.py"
+OBSERVER = BASE / ".agents/skills/user-feedback-review/scripts/feedback-observe.py"
 
 
 class DispatchTest(unittest.TestCase):
@@ -61,6 +62,50 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("session-a", context)
         self.assertIn('"version":2', context)
         self.assertIn('"plan":{"deliverables"', context)
+
+    def test_session_start_adds_feedback_notice_only_when_due(self):
+        # Issue #111: one line when no valid review record exists or it is 7+ days old.
+        notice = "user-feedback-review"
+        record = self.root / "feedback-review/last-review.json"
+        start = lambda: self.run_hook("session-start")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(notice, start())  # no record
+        record.parent.mkdir(parents=True)
+        cases = {"broken": ("{", True),
+                 "old": (dict(version=1, reviewed_at="2000-01-01T00:00:00+00:00"), True),
+                 "future": (dict(version=1, reviewed_at="2999-01-01T00:00:00+00:00"), True),
+                 "fresh": (None, False)}
+        for name, (value, due) in cases.items():
+            with self.subTest(name):
+                if value is None:
+                    run = subprocess.run([sys.executable, "-B", str(OBSERVER), "mark"], env=self.env,
+                                         capture_output=True, text=True, check=False)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                else:
+                    record.write_text(value if isinstance(value, str) else json.dumps(value))
+                context = start()
+                self.assertIn(str(self.work), context)
+                self.assertEqual(notice in context, due)
+        # A missing or broken observer keeps the current text (copied dispatcher, no skill).
+        tree = self.home / "copy/.agents/scripts"
+        tree.mkdir(parents=True)
+        for script in ("root-exit-dispatch.py", "root-exit-check.py"):
+            (tree / script).write_text((SCRIPT.parent / script).read_text())
+        record.unlink()
+        for broken in (None, "raise SystemExit(3)\n"):
+            with self.subTest(observer=broken):
+                if broken:
+                    skill = tree.parent / "skills/user-feedback-review/scripts"
+                    skill.mkdir(parents=True, exist_ok=True)
+                    (skill / "feedback-observe.py").write_text(broken)
+                event = dict(hook_event_name="SessionStart", session_id="session-a", cwd=str(self.repo))
+                run = subprocess.run([sys.executable, "-B", str(tree / "root-exit-dispatch.py"), "session-start"],
+                                     input=json.dumps(event), capture_output=True, text=True, env=self.env,
+                                     check=False)
+                context = json.loads(run.stdout)["hookSpecificOutput"]["additionalContext"]
+                self.assertIn(str(self.work), context)
+                self.assertNotIn(notice, context)
+        # The Stop reason never carries the notice, even when due.
+        self.assertNotIn(notice, self.run_hook()["reason"])
 
     def test_undeclared_blocks_once_then_stops(self):
         self.assertEqual(self.run_hook()["decision"], "block")
