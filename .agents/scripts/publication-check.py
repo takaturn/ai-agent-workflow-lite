@@ -162,7 +162,12 @@ def check_policy(root):
 
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog='publish takes the same --target, --file and command as prepare, plus --receipt with the\n'
+               'receipt path printed by prepare. The publication command follows --, for example:\n'
+               '  python3 .agents/scripts/publication-check.py prepare --policy-root "$PWD" \\\n'
+               '    --target owner/repo:pr:new --file body.md --context-reviewed -- \\\n'
+               '    gh pr create --title <title> --body-file body.md')
     parser.add_argument('mode', choices=('prepare', 'publish'))
     parser.add_argument('--policy-root', required=True)
     parser.add_argument('--target', required=True, help='exact remote/repository/object')
@@ -176,6 +181,11 @@ def main():
     parser.add_argument('--lint-base', help='previous body; findings on its unchanged lines are ignored')
     # Separate command explicitly, so gate options cannot be confused with CLI args.
     argv = sys.argv[1:]
+    # Help only before --: after it, -h/--help belong to the publication command.
+    gate_args = argv[:argv.index('--')] if '--' in argv else argv
+    if '-h' in gate_args or '--help' in gate_args:
+        parser.print_help()
+        return 0
     if '--' not in argv:
         parser.error('separate publication command with --')
     split = argv.index('--')
