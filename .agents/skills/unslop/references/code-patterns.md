@@ -22,7 +22,7 @@
 
 - Class-for-Everything (Soul) — static だけのクラス、1回作って保存しないクラス、属性の箱だけのクラス。→ 関数、`dataclass`、`NamedTuple`、dict。
 - AI-Native Tells (Lies/Soul) — 検証全体を包む広い try/except、ログして再送出するだけのブロック、1関数のためだけの dataclass、`MagicMock` 頼みのテスト。Python らしいが実在しないメソッド、JS/Java 由来の書き方。→ 境界で一度検証、狭い例外、振る舞いのアサーション。
-- Dependency Creep (Lies) — 標準ライブラリで足りる用途への依存追加。このリポジトリのスクリプトは標準ライブラリだけで動く。そのため依存の追加自体を指摘する。
+- Dependency Creep (Soul) — 標準ライブラリで足りる用途への依存追加。このリポジトリのスクリプトは標準ライブラリだけで動く。そのため依存の追加自体を指摘する。
 - God-Module (Soul) — 共通処理の置き場が膨らんだら、ドメイン別に分ける提案。行数だけでは欠陥にしない。
 - 3.10 以降が必要な書き換え (`X | None` の実行時評価、`match` など) は提案しない。
 

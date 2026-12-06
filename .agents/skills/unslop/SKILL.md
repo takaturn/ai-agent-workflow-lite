@@ -1,6 +1,6 @@
 ---
 name: unslop
-description: Root-only report of slop (dead code, empty defensive code, over-engineering, invented APIs or flags, comments that restate code, weak tests, padded or duplicated prose that textlint does not catch) in a diff or files, with proof that each removal is safe. Report only - it grants no edit, delete, commit or publish authority. Not for child agents. Use when asked to check for slop, redundancy or over-engineering, or when Root reviews its own diff before commit; not for ordinary refactoring or "clean this up" requests, which go to /simplify or normal work.
+description: Root-only report of slop (dead code, empty defensive code, over-engineering, invented APIs or flags, comments that restate code, weak tests, padded or duplicated prose that textlint does not catch) in a diff or files, with proof that each removal is safe. Report only - it grants no edit, delete, commit or publish authority. Not for child agents. Root uses it when asked to check for slop, redundancy or over-engineering, or when Root reviews its own diff before commit; not for ordinary refactoring or "clean this up" requests, which go to /simplify or normal work.
 ---
 
 # unslop — 報告専用の削減監査（Root のみ）
@@ -11,7 +11,7 @@ description: Root-only report of slop (dead code, empty defensive code, over-eng
 
 - 使うのは Root だけとする。子のエージェント（Reader、Reviewer、Writer）には読ませない。`ai-writing-lint` と同じく文章による運用の決まりで、仕組みでは止めない。
 - 報告だけを行う。ソースとテストを編集しない。報告は会話の中に返し、ファイルに保存しない。
-- 分類の Do now は「Root が次に直してよい候補」という意味で、編集の権限ではない。直すかは、その時点の Issue の範囲と承認の中で Root が決める。
+- 分類の Do now は「Root が次に直す候補」という意味で、編集の権限ではない。直すかは、その時点の Issue の範囲と承認の中で Root が決める。
 - この報告は Reviewer の指摘ではないので、`review-findings` の対象にしない。
 - 正しさやセキュリティの問題は簡素化に混ぜず、別の指摘として書く。
 - 分担: 日本語の機械的な検出は `ai-writing-lint`、Python の機械的な規則は ruff（`ruff.toml`）、自分で直す簡素化は `/simplify` が担う。
@@ -24,7 +24,7 @@ description: Root-only report of slop (dead code, empty defensive code, over-eng
 
 1. **範囲を決める。** 指定のパスか差分（既定は `git diff main...HEAD`）に絞る。下の「消さないもの」に当たるファイルは記録だけして対象外にする。
 2. **文脈を読む。** `ruff.toml`、呼び出し元、`tests/README.md`、関係する Skill と AGENTS.md の該当行を読む。
-3. **保守性を見る。** コードは [references/code-patterns.md](references/code-patterns.md)、文章は [references/prose-ja.md](references/prose-ja.md) を当てる。API・フラグ・設定キーが実在しないと書く前に、`--help`、型、一次資料で確かめる。確かめられなければそう書く。
+3. **保守性を見る。** コードは [references/code-patterns.md](references/code-patterns.md)、文章は [references/prose-ja.md](references/prose-ja.md) を当てる。API・フラグ・設定キーが実在しないと書く前に、型と一次資料で確かめる（`--help` などのコマンドは通常の承認に従う）。確かめられなければそう書く。
 4. **削れる部分を見る。** 死んだコード、完全な重複、薄いラッパー、空回りする防御処理、言い直しだけのコメント。
 5. **証明するか、保留する。** 参照を検索し、検索したコマンドと結果を報告に残す。静的検索で0件でも、CLI の入口、`.claude/settings*.json` の hook、CI、Skill と AGENTS.md の本文、テストの subprocess 呼び出しを確かめる。確かめきれなければ Defer にする。
 6. **分類する。** 下の表に従う。
