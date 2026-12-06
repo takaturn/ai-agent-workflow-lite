@@ -88,20 +88,32 @@ export CODEX_HOME="$tmp/codex-home" CLAUDE_CONFIG_DIR="$tmp/claude-home"
 export HERDR_ENV=1 HERDR_PANE_ID=parent
 export LAUNCH_TASK_ID=runner-fixture
 # These are fixture attestations only; no production approval is inferred.
+# Each policy is approved once into a template and copied into every state
+# directory (tests/README.md 3, Issue #74); copies do not share reservations.
+copy_policy() {
+  [[ ! -e $2/ai-agent-workflow-lite/launch-gate ]] || { echo "FAIL: policy already in $2" >&2; exit 1; }
+  mkdir -p "$2" && cp -a "$1/." "$2/"
+}
 fixture_policy() {
-  XDG_STATE_HOME="$1" python3 "$base/.agents/scripts/launch-gate.py" --task-id "$LAUNCH_TASK_ID" \
-    --worktree "$tmp/work" \
-    approve --approval-ref fixture-only --provider codex --model gpt-6-luna \
-    --additional-launches 100 --paths run-agent >/dev/null
+  if [[ ! -d $tmp/policy-codex ]]; then
+    XDG_STATE_HOME="$tmp/policy-codex" python3 "$base/.agents/scripts/launch-gate.py" --task-id "$LAUNCH_TASK_ID" \
+      --worktree "$tmp/work" \
+      approve --approval-ref fixture-only --provider codex --model gpt-6-luna \
+      --additional-launches 100 --paths run-agent >/dev/null
+  fi
+  copy_policy "$tmp/policy-codex" "$1"
 }
 claude_policy() {
   local model
-  for model in claude-haiku-5-5 claude-sonnet-5-5; do
-    XDG_STATE_HOME="$1" python3 "$base/.agents/scripts/launch-gate.py" --task-id "$LAUNCH_TASK_ID" \
-      --worktree "$tmp/work" \
-      approve --approval-ref "fixture-$model" --provider claude --model "$model" \
-      --additional-launches 10 --paths run-agent >/dev/null
-  done
+  if [[ ! -d $tmp/policy-claude ]]; then
+    for model in claude-haiku-5-5 claude-sonnet-5-5; do
+      XDG_STATE_HOME="$tmp/policy-claude" python3 "$base/.agents/scripts/launch-gate.py" --task-id "$LAUNCH_TASK_ID" \
+        --worktree "$tmp/work" \
+        approve --approval-ref "fixture-$model" --provider claude --model "$model" \
+        --additional-launches 10 --paths run-agent >/dev/null
+    done
+  fi
+  copy_policy "$tmp/policy-claude" "$1"
 }
 for state_dir in "$tmp/state" "$tmp/lifecycle" "$tmp/mutated" \
   "$tmp/checkpoint-initialized" "$tmp/checkpoint-pane_created" \

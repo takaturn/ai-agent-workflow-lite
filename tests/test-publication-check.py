@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1]/'.agents/scripts/publication-check.py'
@@ -32,7 +33,8 @@ class PolicyRoot:
                             *args], cwd=self.work, check=True)
 
 
-class PublicationTest(unittest.TestCase):
+class PublicationFixture(unittest.TestCase):
+    """Shared setup only; holding no tests, it runs no case twice (Issue #74)."""
     def setUp(self):
         self.policy = PolicyRoot(self)
         self.tmp = tempfile.TemporaryDirectory()
@@ -61,6 +63,8 @@ class PublicationTest(unittest.TestCase):
         self.assertNotIn('diagnostic', result.stdout+result.stderr)
         return result.stdout.strip()
 
+
+class PublicationTest(PublicationFixture):
     def test_protected_change_after_prepare_blocks_dispatch(self):
         receipt = self.prepare()
         (self.policy.work/'AGENTS.md').write_text('Changed after prepare\n')
@@ -291,7 +295,7 @@ HOOK_CASES = Path(__file__).resolve().parent/'fixtures/lint-gate/hook-cases.txt'
 ROOT = GATE.parents[2]
 
 
-class LintGateTest(PublicationTest):
+class LintGateTest(PublicationFixture):
     """prepare runs textlint on Issue/PR bodies (Issue #106); npx and gh are local fakes."""
     def setUp(self):
         super().setUp()
@@ -341,6 +345,11 @@ class LintGateTest(PublicationTest):
         for command in (['gh', 'label', 'create', 'x'], resolve, ['gh', 'pr', 'review', '5', '-c'],
                         ['git', 'push', 'gh', 'HEAD:x'], ['gh', 'pr', 'comment', '5', '--delete-last', '--yes']):
             self.assertEqual(self.receipt(self.lint(command=command))[1], {'mode': 'not-required'}, command)
+        # With npx and gh on PATH, a bodiless command still prepares and publishes (Issue #74:
+        # this was checked only by PublicationTest's cases rerun here through inheritance).
+        receipt = self.prepare()
+        self.assertEqual(self.invoke('publish', '--receipt', receipt).returncode, 0)
+        self.assertEqual(self.marker.read_text(), 'sent')
         self.assertEqual(self.lint('--lint-skip', 'npx-failed', command=['gh', 'label', 'create', 'x']).returncode, 3)
 
     def test_unreadable_or_wrapped_bodies_block(self):
@@ -422,19 +431,27 @@ class PublishRouteHookTest(unittest.TestCase):
         assert len(found) == 1, found
         cls.command = found[0]
 
-    def hook(self, payload, project=ROOT):
-        proc = subprocess.run(['sh', '-c', self.command], input=payload, text=True, capture_output=True,
+    def run_hook(self, payload, project=ROOT):
+        return subprocess.run(['sh', '-c', self.command], input=payload, text=True, capture_output=True,
                               env=dict(os.environ, CLAUDE_PROJECT_DIR=str(project)), timeout=15, check=False)
+
+    def hook(self, payload, project=ROOT, proc=None):
+        proc = proc or self.run_hook(payload, project)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout)['hookSpecificOutput']['permissionDecision'] if proc.stdout.strip() else 'allow'
 
     def test_cases(self):
+        cases = []
         for line in HOOK_CASES.read_text().splitlines():
             expected, command = line.split('|', 1)
             command = command.replace('\\n', '\n')
+            cases.append((expected, command, json.dumps({'tool_name': 'Bash', 'tool_input': {'command': command}})))
+        # Each case is its own hook process; run them at once and check in file order (Issue #74).
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            procs = list(pool.map(self.run_hook, [payload for _, _, payload in cases]))
+        for (expected, command, payload), proc in zip(cases, procs):
             with self.subTest(command=command):
-                self.assertEqual(self.hook(json.dumps({'tool_name': 'Bash', 'tool_input': {'command': command}})),
-                                 expected)
+                self.assertEqual(self.hook(payload, proc=proc), expected)
 
     def test_hook_failure_asks(self):
         self.assertEqual(self.hook('not json'), 'ask')

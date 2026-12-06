@@ -72,18 +72,6 @@ def main():
         ("not json", "ask"),
         ("", "ask"),
     ]
-    for stdin, expected in cases:
-        out = run(command, stdin, ROOT)
-        assert out.get("permissionDecision") == expected, (stdin, out)
-        if expected is None:
-            assert set(out) == {"hookEventName", "additionalContext"}, out
-            assert "独立レビューには数えない" in out["additionalContext"], out
-        elif expected == "deny":
-            assert "Rootに報告" in out["permissionDecisionReason"], out
-        else:
-            assert "orchestrate" in out["permissionDecisionReason"], out
-            assert "独立レビュー" in out["permissionDecisionReason"], out
-
     # Failure outcomes of the hook script: the wrapper must still print ask and exit 0.
     fakes = {
         "allow": 'print(\'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}\')',
@@ -96,27 +84,47 @@ def main():
         "two_objects": 'print(\'{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"x"}}\\n{}\')',
         "extra_key": 'print(\'{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"x","permissionDecision":"allow"}}\')',
     }
+    real = (SCRIPTS / "agent-delegation-hook.py").read_text()
     with tempfile.TemporaryDirectory() as tmp:
-        scripts = Path(tmp) / ".agents/skills/orchestrate/scripts"
-        scripts.mkdir(parents=True)
-        shutil.copy(SCRIPTS / "agent-delegation-hook.sh", scripts)
-        for name, body in fakes.items():
-            # validate mode keeps the real validator so only decide misbehaves.
-            real = (SCRIPTS / "agent-delegation-hook.py").read_text()
-            (scripts / "agent-delegation-hook.py").write_text(
-                "import sys\nif sys.argv[1:] != ['validate']:\n"
-                + "".join("    " + line + "\n" for line in body.split("\n"))
-                + "    sys.exit(0)\n" + real)
-            # Both modes run at once so the hang waits for the wrapper timeout only once.
-            # In a dontAsk session the same failure must deny, not leave a prompt waiting.
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                asked = pool.submit(run, command, payload(subagent_type="Explore"), tmp)
-                denied = pool.submit(run, command, payload(mode="dontAsk", subagent_type="Explore"), tmp)
+        # Each fake gets its own project so every fake and both modes run at once:
+        # the hang waits for the wrapper timeout once, alongside the others (Issue #74).
+        # In a dontAsk session the same failure must deny, not leave a prompt waiting.
+        futures = {}
+        with ThreadPoolExecutor(max_workers=2 * len(fakes)) as pool:
+            for name, body in fakes.items():
+                project = Path(tmp) / name
+                scripts = project / ".agents/skills/orchestrate/scripts"
+                scripts.mkdir(parents=True)
+                shutil.copy(SCRIPTS / "agent-delegation-hook.sh", scripts)
+                # validate mode keeps the real validator so only decide misbehaves.
+                (scripts / "agent-delegation-hook.py").write_text(
+                    "import sys\nif sys.argv[1:] != ['validate']:\n"
+                    # Record which fake ran, so a shared or overwritten project is caught.
+                    + f"    open({str(project / 'ran')!r}, 'a').write({name!r} + '\\n')\n"
+                    + "".join("    " + line + "\n" for line in body.split("\n"))
+                    + "    sys.exit(0)\n" + real)
+                futures[name] = (pool.submit(run, command, payload(subagent_type="Explore"), str(project)),
+                                 pool.submit(run, command, payload(mode="dontAsk", subagent_type="Explore"),
+                                             str(project)))
+            # The plain cases run here, while the fakes (and the hang) are in flight.
+            for stdin, expected in cases:
+                out = run(command, stdin, ROOT)
+                assert out.get("permissionDecision") == expected, (stdin, out)
+                if expected is None:
+                    assert set(out) == {"hookEventName", "additionalContext"}, out
+                    assert "独立レビューには数えない" in out["additionalContext"], out
+                elif expected == "deny":
+                    assert "Rootに報告" in out["permissionDecisionReason"], out
+                else:
+                    assert "orchestrate" in out["permissionDecisionReason"], out
+                    assert "独立レビュー" in out["permissionDecisionReason"], out
+            for name, (asked, denied) in futures.items():
                 asked, denied = asked.result(), denied.result()
-            assert asked.get("permissionDecision") == "ask", (name, asked)
-            assert denied.get("permissionDecision") == "deny", (name, denied)
+                assert asked.get("permissionDecision") == "ask", (name, asked)
+                assert denied.get("permissionDecision") == "deny", (name, denied)
+                ran = (Path(tmp) / name / "ran").read_text().split()
+                assert ran == [name, name], (name, ran)
         # Wrapper missing: the registered command's own fallback asks.
-        shutil.rmtree(Path(tmp) / ".agents")
         assert run(command, payload(subagent_type="Explore"), tmp)["permissionDecision"] == "ask"
         assert run(command, payload(mode="dontAsk", subagent_type="Explore"), tmp)["permissionDecision"] == "deny"
     print(f"agent delegation hook: {len(cases) + 2 * len(fakes) + 3} cases passed")
