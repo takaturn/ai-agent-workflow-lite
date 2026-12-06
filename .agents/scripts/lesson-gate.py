@@ -60,8 +60,11 @@ def state_root():
     # Runtime data must stay outside Git so entries are never staged or published (Issue #124).
     root = base / "ai-agent-workflow-lite" / "lessons"
     try:
+        # Inherited GIT_* variables (GIT_DIR from a git hook, GIT_CEILING_DIRECTORIES, ...) would make the
+        # probe judge another repository or stop discovery early, so the check runs without them.
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         probe = subprocess.run(["git", "-C", str(ancestor), "rev-parse", "--show-toplevel"],
-                               capture_output=True, timeout=3, check=False)
+                               capture_output=True, timeout=3, check=False, env=clean)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise InsideGit(f"cannot check that XDG_STATE_HOME is outside Git: {error}", root, False) from error
     if probe.returncode == 0:

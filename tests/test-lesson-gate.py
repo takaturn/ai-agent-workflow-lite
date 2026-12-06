@@ -254,6 +254,14 @@ def main():
         link.symlink_to(repo)
         g.record(("eval-design-first", "apply", "x"), ok=False, env=dict(g.env, XDG_STATE_HOME=str(link / "st")))
         assert not (repo / "st").exists()
+        # Inherited GIT_* variables do not change the answer: a broken GIT_DIR, a relative GIT_DIR from a
+        # subdirectory and a ceiling above the state root are all still refused.
+        (repo / "sub").mkdir()
+        for extra in ({"GIT_DIR": str(Path(tmp) / "missing")}, {"GIT_DIR": ".git", "GIT_WORK_TREE": str(repo)},
+                      {"GIT_CEILING_DIRECTORIES": str(repo)}):
+            env = dict(g.env, XDG_STATE_HOME=str(repo / "sub" / "st"), **extra)
+            g.record(("eval-design-first", "apply", "x"), ok=False, env=env)
+            assert not (repo / "sub" / "st").exists(), extra
         # The same launch is denied with the state root outside Git; inside, it goes on and Root is told.
         g.triggers()
         before = sorted(g.lessons.iterdir())
