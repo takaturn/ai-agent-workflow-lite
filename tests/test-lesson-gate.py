@@ -6,6 +6,7 @@ XDG_STATE_HOME, and the record helper as Root would run it.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -217,6 +218,25 @@ def main():
                         env=dict(e.env, XDG_STATE_HOME=str(no_git), PATH=str(empty)))
         assert proc.stderr.count("\n") == 1 and "outside Git" in proc.stderr, proc
         assert not no_git.exists(), list(no_git.rglob("*"))
+        # A git that does not answer in 3s is refused the same way; the hook tells Root and creates nothing.
+        slow = e.tmp / "slow-bin"
+        slow.mkdir()
+        (slow / "git").write_text("#!/bin/sh\nexec /bin/sleep 10\n")
+        (slow / "git").chmod(0o755)
+        proc = e.record(("eval-design-first", "apply", "x"), ok=False,
+                        env=dict(e.env, XDG_STATE_HOME=str(no_git), PATH=str(slow)))
+        assert proc.stderr.count("\n") == 1 and "timed out" in proc.stderr, proc
+        nogit_lessons = no_git / "ai-agent-workflow-lite" / "lessons"
+        nogit_lessons.mkdir(parents=True)
+        (nogit_lessons / "triggers.json").write_text((e.lessons / "triggers.json").read_text())
+        py_only = e.tmp / "py-only-bin"  # the hook command needs sh and python3, but no git
+        py_only.mkdir()
+        (py_only / "sh").symlink_to(shutil.which("sh"))
+        (py_only / "python3").symlink_to(sys.executable)
+        e.env.update(XDG_STATE_HOME=str(no_git), PATH=str(py_only))
+        out = e.hook("Bash", command="claude -p hi", session="g1")
+        assert out is not None and "git を実行できず" in out["additionalContext"], out
+        assert sorted(p.name for p in nogit_lessons.iterdir()) == ["triggers.json"]
 
     # A state root inside a Git working tree is refused before anything is written (Issue #124).
     with tempfile.TemporaryDirectory() as tmp:
@@ -227,12 +247,19 @@ def main():
         proc = g.record(("eval-design-first", "apply", "x"), ok=False)
         assert proc.stderr.count("\n") == 1 and "outside a Git working tree" in proc.stderr, proc
         assert not (g.state / "ai-agent-workflow-lite").exists()
+        # Without triggers.json nothing is skipped, so nothing is said (lesson-gate.md).
+        assert g.hook("Agent", **agent) is None
+        # A symlink outside the tree that points into it is judged by its target.
+        link = Path(tmp) / "link"
+        link.symlink_to(repo)
+        g.record(("eval-design-first", "apply", "x"), ok=False, env=dict(g.env, XDG_STATE_HOME=str(link / "st")))
+        assert not (repo / "st").exists()
         # The same launch is denied with the state root outside Git; inside, it goes on and Root is told.
         g.triggers()
         before = sorted(g.lessons.iterdir())
         out = g.hook("Agent", **agent)
         assert out is not None and out.get("permissionDecision") is None, out
-        assert "XDG_STATE_HOME" in out["additionalContext"], out
+        assert "作業ツリーの中" in out["additionalContext"], out
         assert sorted(g.lessons.iterdir()) == before, sorted(g.lessons.iterdir())
     print("lesson gate: ok")
 
