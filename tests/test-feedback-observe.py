@@ -138,6 +138,15 @@ class ObserverTest(unittest.TestCase):
                 self.assertEqual(run.returncode, 1, (command, bad))
                 self.assertIn("XDG_STATE_HOME", run.stderr)
         self.assertFalse((self.repo / "state").exists())
+        # Inherited GIT_* variables do not change the answer (a broken or relative GIT_DIR, a ceiling).
+        inside = self.repo / "sub"
+        inside.mkdir(exist_ok=True)
+        for extra in ({"GIT_DIR": str(self.tmp / "missing")}, {"GIT_DIR": ".git", "GIT_WORK_TREE": str(self.repo)},
+                      {"GIT_CEILING_DIRECTORIES": str(self.repo)}):
+            run = self.run_cli("mark", env=dict(self.env, XDG_STATE_HOME=str(inside / "state"), **extra))
+            self.assertEqual(run.returncode, 1, (extra, run.stdout))
+            self.assertIn("XDG_STATE_HOME", run.stderr)
+            self.assertFalse((inside / "state").exists(), extra)
         # Without --projects-dir, sessions come from $CLAUDE_CONFIG_DIR/projects.
         config = self.tmp / "config"
         path = config / "projects" / name(self.repo) / "ffffffff-6.jsonl"

@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location(
@@ -212,6 +213,12 @@ class ExitCheck(unittest.TestCase):
             os.environ["XDG_STATE_HOME"] = str(repo / "state")
             with self.assertRaises(ValueError):
                 checker.state_root()
+            # Inherited GIT_* variables do not change the answer (a broken or relative GIT_DIR, a ceiling).
+            os.environ["XDG_STATE_HOME"] = str(repo / "tests" / "state")
+            for extra in ({"GIT_DIR": str(self.home / "missing")}, {"GIT_DIR": ".git", "GIT_WORK_TREE": str(repo)},
+                          {"GIT_CEILING_DIRECTORIES": str(repo)}):
+                with mock.patch.dict(os.environ, extra), self.assertRaises(ValueError):
+                    checker.state_root()
             os.environ["XDG_STATE_HOME"] = str(self.home / "state")
             self.assertEqual(checker.state_root(), self.root)
         finally:
