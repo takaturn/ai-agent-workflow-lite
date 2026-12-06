@@ -65,12 +65,12 @@ class Env:
         assert out.get("permissionDecision") != "allow", out
         return out
 
-    def record(self, *lessons, launch="agent:general-purpose", session="s1", ok=True):
+    def record(self, *lessons, launch="agent:general-purpose", session="s1", ok=True, env=None):
         args = [sys.executable, "-B", str(SCRIPT), "record", "--session", session,
                 "--launch", launch, "--purpose", "評価の試行を起動する"]
         for lesson in lessons:
             args += ["--lesson", *lesson]
-        proc = subprocess.run(args, text=True, capture_output=True, env=self.env, timeout=15, check=False)
+        proc = subprocess.run(args, text=True, capture_output=True, env=env or self.env, timeout=15, check=False)
         assert (proc.returncode == 0) == ok, proc
         return proc
 
@@ -210,6 +210,30 @@ def main():
 
         # Bad session ids are refused without blocking (fail open).
         assert e.hook("Agent", session="..", **agent) is None
+
+        # Without git the state root cannot be checked: record refuses and creates nothing (Issue #124).
+        no_git = e.tmp / "no-git-state"
+        proc = e.record(("eval-design-first", "apply", "x"), ok=False,
+                        env=dict(e.env, XDG_STATE_HOME=str(no_git), PATH=str(empty)))
+        assert proc.stderr.count("\n") == 1 and "outside Git" in proc.stderr, proc
+        assert not no_git.exists(), list(no_git.rglob("*"))
+
+    # A state root inside a Git working tree is refused before anything is written (Issue #124).
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=15)
+        g = Env(repo)
+        proc = g.record(("eval-design-first", "apply", "x"), ok=False)
+        assert proc.stderr.count("\n") == 1 and "outside a Git working tree" in proc.stderr, proc
+        assert not (g.state / "ai-agent-workflow-lite").exists()
+        # The same launch is denied with the state root outside Git; inside, it goes on and Root is told.
+        g.triggers()
+        before = sorted(g.lessons.iterdir())
+        out = g.hook("Agent", **agent)
+        assert out is not None and out.get("permissionDecision") is None, out
+        assert "XDG_STATE_HOME" in out["additionalContext"], out
+        assert sorted(g.lessons.iterdir()) == before, sorted(g.lessons.iterdir())
     print("lesson gate: ok")
 
 
