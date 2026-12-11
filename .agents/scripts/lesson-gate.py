@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -39,11 +40,35 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+class InsideGit(ValueError):
+    """The state root is inside a Git working tree (confirmed) or could not be checked."""
+
+    def __init__(self, message, root, confirmed):
+        super().__init__(message)
+        self.root, self.confirmed = root, confirmed
+
+
 def state_root():
+    """Same check as root-exit-check.py state_root(), made before anything is created."""
     raw = os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))
     if not Path(raw).is_absolute():
         raise ValueError("XDG_STATE_HOME must be absolute")
-    root = Path(raw).resolve() / "ai-agent-workflow-lite" / "lessons"
+    base = Path(raw).resolve()
+    ancestor = base
+    while not ancestor.exists():
+        ancestor = ancestor.parent
+    # Runtime data must stay outside Git so entries are never staged or published (Issue #124).
+    root = base / "ai-agent-workflow-lite" / "lessons"
+    try:
+        # Inherited GIT_* variables (GIT_DIR from a git hook, GIT_CEILING_DIRECTORIES, ...) would make the
+        # probe judge another repository or stop discovery early, so the check runs without them.
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        probe = subprocess.run(["git", "-C", str(ancestor), "rev-parse", "--show-toplevel"],
+                               capture_output=True, timeout=3, check=False, env=clean)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise InsideGit(f"cannot check that XDG_STATE_HOME is outside Git: {error}", root, False) from error
+    if probe.returncode == 0:
+        raise InsideGit("XDG_STATE_HOME must be outside a Git working tree", root, True)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     return root
 
@@ -282,7 +307,16 @@ def hook(raw):
         return None
     kinds, text = found
     sid = session_id(event.get("session_id"))
-    root = state_root()
+    try:
+        root = state_root()
+    except InsideGit as error:
+        if not (error.root / "triggers.json").exists():
+            return None  # no lessons configured: nothing was skipped
+        if error.confirmed:
+            return context("学びの記録先（XDG_STATE_HOME）が Git の作業ツリーの中にあるため、学びを確認せずに起動します。"
+                           "記録先を Git の外にしてください（.agents/docs/lesson-gate.md）。")
+        return context("git を実行できず、学びの記録先（XDG_STATE_HOME）が Git の外だと確かめられないため、"
+                       "学びを確認せずに起動します。git を使えるようにしてください（.agents/docs/lesson-gate.md）。")
     try:
         lessons = load_triggers(root)
     except (OSError, ValueError, UnicodeError):
