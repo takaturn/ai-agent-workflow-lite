@@ -256,20 +256,21 @@ raw CLIによる迂回、対象の列挙漏れ、確認後に別プロセスが�
 - 対象: `gh issue|pr create|new|edit|comment` と `pr review` の `--body-file`／`-F`、`close`・`reopen` の `--comment`、`gh api` の `-F <名前>=@<file>`（名前が `body` で終わるか `[body]` を含むもの）。本文のファイルは `--file` に含めます。
 - 止めるもの（exit 3）: 引数に直接書いた本文（`-b`、`-f body=`）、標準入力、`--editor`・`--web`・`--template`・`--fill` の類・`--recover`、`gh api --input`、ファイルから読む GraphQL と `resolveReviewThread` 以外の mutation、先頭が `gh` でないコマンド（`env gh`、`bash -c 'gh …'`）。
 - 指摘（`ai-tech-writing-guideline` と英語だけの行を除く）があれば、「行:ルール名」の一覧と8桁の値を出して止めます。直して `prepare` をやり直すか、残す指摘を判断したうえで `--lint-reviewed <値>` を付けます。指摘が0件になることは求めません。
-- npx の取得の失敗や時間切れ（100秒）は `npx-failed`、結果が読めないときは `textlint-error` です。同じ本文でその失敗を10分以内に見たあとだけ、`--lint-skip <区分>` で公開できます。
+- textlint は `.agents/tools/textlint` の `package.json` と `package-lock.json` から `npm ci --ignore-scripts` で入れます。入れるのは `prepare` 1回につき1度で、すべての本文の検査に使います。
+- 次の場合は `install-failed` です: `npm ci` の失敗や時間切れ（100秒）、textlint の起動の失敗や時間切れ（本文ごとに100秒）、結果が出ないとき。結果が読めないときは `textlint-error` です。同じ本文でその失敗を10分以内に見たあとだけ、`--lint-skip <区分>` で公開できます。
 - `--lint-base <旧本文>` を付けると、旧本文と同じ行（チェックボックスの状態は無視）の指摘を扱わず、その件数を記録します。
-- 検査記録には区分・件数・値・本文のハッシュを残し、`publish` でも本文と照合します。本文と textlint の出力は表示も保存もしません。npx には `GH_TOKEN` などを渡さず、`PATH`・`HOME`・ロケール・`TMPDIR`・`npm_config_*`・プロキシと証明書の変数だけを渡します。
+- 検査記録には区分・件数・値・本文のハッシュを残し、`publish` でも本文と照合します。本文と textlint の出力は、表示せず保存しません。`npm ci` と textlint には `GH_TOKEN` などを渡さず、`PATH`・`HOME`・ロケール・`TMPDIR`・`npm_config_*`・プロキシと証明書の変数だけを渡します。
 
 限界:
 
 - 協調的な仕組みで、意図的な迂回は防ぎません。
-- Codex では hook が効きません。Codex のサンドボックスでネットワークが閉じていれば、毎回 `npx-failed` になります。
+- Codex では hook が効きません。Codex のサンドボックスでネットワークが閉じていれば、毎回 `install-failed` になります。
 - `--lint-reviewed` の値は、止まったときの出力を写せば付けられます。指摘を読んで判断したかまでは確かめません。
 - hook はシェルのすべての書き方を読み解けません。読み解けない形のうち `xargs`・`eval` などと hook 自体の異常は確認画面にします。
 - GitHub の MCP ツールなど、Bash 以外から書き込む経路は対象外です。
 - `gh pr merge` の本文（merge commit の message）、`gh release`・`gh gist`・`gh discussion` は対象外です。
-- npx には小文字の `npm_config_*` だけを渡します。大文字の `NPM_CONFIG_*` でレジストリや証明書を設定している環境や、`.npmrc` がトークンの環境変数を参照する構成では、`npx-failed` になります。
-- `prepare` は最長で、gitleaks（入力ごとに35秒）と textlint（100秒）を足した時間がかかります。Bash ツールの待ち時間は300秒にします。
+- `npm ci` と textlint には小文字の `npm_config_*` だけを渡します。大文字の `NPM_CONFIG_*` でレジストリや証明書を設定している環境や、`.npmrc` がトークンの環境変数を参照する構成では、`install-failed` になります。
+- `prepare` は最長で、gitleaks（入力ごとに35秒）、`npm ci`（100秒）、textlint（本文ごとに100秒）を足した時間がかかります。Bash ツールの待ち時間は300秒にします。
 
 
 ### 公開対策の受入範囲と残るリスク

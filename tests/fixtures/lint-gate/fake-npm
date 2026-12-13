@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Offline stand-in for `npm ci` and for the textlint that it installs (Issue #105 tests).
+
+As npm: fails when fake-mode says npmfail or package-lock.json is absent in the
+working directory; otherwise it writes node_modules/textlint/bin/textlint.js, a shim that runs
+this file again with --textlint. The tests put a fake `node` on PATH that runs
+that shim with python3.
+
+As textlint: `textlint --config <c> -f json -o <out> <file>` with the old fake-npx
+behaviour (modes clean and badjson).
+
+Mode, call and environment records stay beside this file, so the fixture works from
+any directory and despite the gate's environment filter.
+"""
+import json, os, re, sys
+from pathlib import Path
+
+me = Path(sys.argv[0]).resolve()
+here = me.parent
+mode = (here/'fake-mode').read_text().strip() if (here/'fake-mode').exists() else 'clean'
+
+
+def npm(args):
+    (here/'fake-npm-env').write_text(json.dumps(sorted(os.environ)))
+    with (here/'fake-npm-calls').open('a') as calls:
+        calls.write(' '.join(args) + '\n')
+    if mode == 'npmfail' or not Path('package-lock.json').exists():
+        sys.exit(1)
+    bin_dir = Path('node_modules/textlint/bin')
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    shim = bin_dir/'textlint.js'
+    shim.write_text('#!/usr/bin/env python3\nimport os, sys\n'
+                    f'os.execv(sys.executable, [sys.executable, {str(me)!r}, "--textlint", *sys.argv[1:]])\n')
+    shim.chmod(0o700)
+
+
+def textlint(args):
+    (here/'fake-env').write_text(json.dumps(sorted(os.environ)))
+    with (here/'fake-calls').open('a') as calls:
+        calls.write('call\n')
+    out, body = args[args.index('-o') + 1], args[-1]
+    if mode == 'badjson':
+        Path(out).write_text('{"x": 1}')
+        return
+    messages = []
+    for number, line in enumerate(re.split(r'\r\n|\r|\n', Path(body).read_text(encoding='utf-8')), 1):
+        if 'BAD' in line:
+            messages.append({'line': number, 'ruleId': 'ja-technical-writing/sentence-length'})
+        if 'GUIDE' in line:
+            messages.append({'line': number, 'ruleId': '@textlint-ja/ai-writing/ai-tech-writing-guideline'})
+    Path(out).write_text(json.dumps([{'filePath': body, 'messages': messages}]))
+
+
+if sys.argv[1:2] == ['--textlint']:
+    textlint(sys.argv[2:])
+else:
+    npm(sys.argv[1:])

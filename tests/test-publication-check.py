@@ -290,20 +290,27 @@ class PublicationTest(PublicationFixture):
         self.assertFalse(self.marker.exists())
 
 
-FAKE_NPX = Path(__file__).resolve().parent/'fixtures/lint-gate/fake-npx'
+FAKE_NPM = Path(__file__).resolve().parent/'fixtures/lint-gate/fake-npm'
 HOOK_CASES = Path(__file__).resolve().parent/'fixtures/lint-gate/hook-cases.txt'
 ROOT = GATE.parents[2]
 
 
 class LintGateTest(PublicationFixture):
-    """prepare runs textlint on Issue/PR bodies (Issue #106); npx and gh are local fakes."""
+    """prepare runs textlint on Issue/PR bodies (Issue #106); npm and gh are local fakes."""
     def setUp(self):
         super().setUp()
-        shutil.copy(FAKE_NPX, self.bin/'npx')
+        shutil.copy(FAKE_NPM, self.bin/'npm')
+        (self.bin/'npm').chmod(0o700)
+        (self.bin/'node').write_text('#!/bin/sh\nexec python3 "$@"\n')
+        (self.bin/'node').chmod(0o700)
         (self.bin/'gh').write_text('#!/bin/sh\necho sent > "$GH_MARKER"\n')
         (self.bin/'gh').chmod(0o700)
         self.env.update(GH_MARKER=str(self.marker), GH_TOKEN='fixture-token', HTTPS_PROXY='http://proxy.invalid')
         (self.policy.work/'.agents/config/textlintrc.json').write_text('{}\n')
+        tools = self.policy.work/'.agents/tools/textlint'
+        tools.mkdir(parents=True)
+        (tools/'package.json').write_text('{}\n')
+        (tools/'package-lock.json').write_text('{"lockfileVersion": 3}\n')
         self.body.write_text('日本語の本文です。\n')
         self.gh = ['gh', 'issue', 'comment', '5', '--body-file', str(self.body)]
 
@@ -331,9 +338,10 @@ class LintGateTest(PublicationFixture):
         self.assertNotEqual(self.lint('--lint-reviewed', '00000000').returncode, 0)
         path, lint = self.receipt(self.lint('--lint-reviewed', token))
         self.assertEqual((lint['mode'], lint['findings'], lint['reviewed']), ('checked', 1, token))
-        env = json.loads((self.bin/'fake-env').read_text())
-        self.assertNotIn('GH_TOKEN', env)
-        self.assertIn('HTTPS_PROXY', env)
+        for record in ('fake-env', 'fake-npm-env'):  # textlint and npm ci, which fetches
+            env = json.loads((self.bin/record).read_text())
+            self.assertNotIn('GH_TOKEN', env)
+            self.assertIn('HTTPS_PROXY', env)
         self.assertEqual(self.invoke('publish', '--receipt', path, command=self.gh).returncode, 0)
         self.assertTrue(self.marker.exists())
 
@@ -345,12 +353,12 @@ class LintGateTest(PublicationFixture):
         for command in (['gh', 'label', 'create', 'x'], resolve, ['gh', 'pr', 'review', '5', '-c'],
                         ['git', 'push', 'gh', 'HEAD:x'], ['gh', 'pr', 'comment', '5', '--delete-last', '--yes']):
             self.assertEqual(self.receipt(self.lint(command=command))[1], {'mode': 'not-required'}, command)
-        # With npx and gh on PATH, a bodiless command still prepares and publishes (Issue #74:
+        # With npm and gh on PATH, a bodiless command still prepares and publishes (Issue #74:
         # this was checked only by PublicationTest's cases rerun here through inheritance).
         receipt = self.prepare()
         self.assertEqual(self.invoke('publish', '--receipt', receipt).returncode, 0)
         self.assertEqual(self.marker.read_text(), 'sent')
-        self.assertEqual(self.lint('--lint-skip', 'npx-failed', command=['gh', 'label', 'create', 'x']).returncode, 3)
+        self.assertEqual(self.lint('--lint-skip', 'install-failed', command=['gh', 'label', 'create', 'x']).returncode, 3)
 
     def test_unreadable_or_wrapped_bodies_block(self):
         other = self.root/'other.md'
@@ -371,19 +379,41 @@ class LintGateTest(PublicationFixture):
             result = self.lint(command=command)
             self.assertEqual(result.returncode, 3, command)
         self.assertFalse((self.bin/'fake-calls').exists())  # refused before textlint runs
+        self.assertFalse((self.bin/'fake-npm-calls').exists())  # and before npm ci runs
         self.assertFalse(self.marker.exists())
 
+    def test_missing_lockfile_is_install_failed(self):
+        (self.policy.work/'.agents/tools/textlint/package-lock.json').unlink()
+        result = self.lint()
+        self.assertEqual(result.returncode, 3)
+        self.assertIn('install-failed', result.stderr)
+        self.assertFalse((self.bin/'fake-npm-calls').exists())  # npm ci needs the lockfile copied first
+        self.assertFalse((self.bin/'fake-calls').exists())
+        self.assertFalse(self.marker.exists())
+
+    def test_one_npm_ci_for_every_body_in_a_prepare(self):
+        other = self.root/'other.md'
+        other.write_text('別の本文です。\n')
+        command = ['gh', 'issue', 'comment', '5', '--body-file', str(self.body), '--body-file', str(other)]
+        result = self.invoke('prepare', '--context-reviewed', '--file', str(other), command=command)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.bin/'fake-npm-calls').read_text().splitlines(),
+                         ['ci --ignore-scripts --no-audit --no-fund'])
+        self.assertEqual(len((self.bin/'fake-calls').read_text().splitlines()), 2)  # one textlint run per body
+        self.assertEqual(json.loads(Path(result.stdout.strip()).read_text())['lint']['mode'], 'checked')
+
     def test_failures_allow_only_an_observed_skip(self):
-        self.assertEqual(self.lint('--lint-skip', 'npx-failed').returncode, 3)  # not observed yet
-        for mode, reason in (('npmfail', 'npx-failed'), ('badjson', 'textlint-error')):
+        self.assertEqual(self.lint('--lint-skip', 'install-failed').returncode, 3)  # not observed yet
+        for mode, reason in (('npmfail', 'install-failed'), ('badjson', 'textlint-error')):
             self.mode(mode)
             result = self.lint()
             self.assertEqual(result.returncode, 3, mode)
             self.assertIn(reason, result.stderr)
-            other = 'npx-failed' if reason == 'textlint-error' else 'textlint-error'
+            other = 'install-failed' if reason == 'textlint-error' else 'textlint-error'
             self.assertEqual(self.lint('--lint-skip', other).returncode, 3)
             self.assertEqual(self.lint('--lint-skip', 'not-approved').returncode, 3)
             self.assertEqual(self.receipt(self.lint('--lint-skip', reason))[1]['reason'], reason)
+        self.assertEqual(self.lint('--lint-skip', 'npx-failed').returncode, 3)  # the old name is not accepted
         self.body.write_text('別の本文です。\n')
         self.assertEqual(self.lint('--lint-skip', 'textlint-error').returncode, 3)
 
@@ -412,13 +442,14 @@ class LintGateTest(PublicationFixture):
             self.assertNotEqual(self.invoke('publish', '--receipt', path, command=self.gh).returncode, 0)
         self.assertFalse(self.marker.exists())
 
-    def test_fake_npx_runs_from_any_directory(self):
+    def test_fake_npm_runs_from_any_directory(self):
         elsewhere = Path(self.tmp.name)/'elsewhere'
         elsewhere.mkdir()
-        shutil.copy(FAKE_NPX, elsewhere/'npx')
+        shutil.copy(FAKE_NPM, elsewhere/'npm')
+        (elsewhere/'npm').chmod(0o700)
         (elsewhere/'fake-mode').write_text('npmfail')
         self.env['PATH'] = str(elsewhere) + os.pathsep + self.env['PATH']
-        self.assertIn('npx-failed', self.lint().stderr)
+        self.assertIn('install-failed', self.lint().stderr)
 
 
 class PublishRouteHookTest(unittest.TestCase):
