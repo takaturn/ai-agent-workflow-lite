@@ -1,4 +1,7 @@
-"""textlint step of publication-check.py prepare/publish (Issue #106, D1-D3, D6, D7, R3, R4).
+"""textlint step of publication-check.py prepare/publish (Issue #106, D1-D3, D6, D7, R3, R4; Issue #105).
+
+textlint comes from the lockfile in <policy root>/.agents/tools/textlint, installed
+once per prepare with `npm ci --ignore-scripts`; no package is fetched at lint time.
 
 Body text and textlint output are never printed or stored; only line numbers,
 rule names, counts and digests leave this module.
@@ -15,12 +18,12 @@ from pathlib import Path
 
 from pubtext import Blocked, classify
 
-PACKAGES = ('textlint@15.8.0', '@textlint-ja/textlint-rule-preset-ai-writing@1.7.0',
-            'textlint-rule-preset-ja-technical-writing@12.0.2')
+TOOLS = '.agents/tools/textlint'
+TOOL_FILES = ('package.json', 'package-lock.json')
 CONFIG = '.agents/config/textlintrc.json'
-SKIP_REASONS = ('npx-failed', 'textlint-error')
+SKIP_REASONS = ('install-failed', 'textlint-error')
 FAILURE_TTL = 600
-TIMEOUT = 100
+TIMEOUT = 100  # seconds, for npm ci and for each textlint run
 # GitHub tokens and other secrets never reach the fetched code; proxies and CA
 # settings do, so a corporate network can still fetch the packages.
 ENV_KEEP = ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY',
@@ -57,29 +60,45 @@ def lint_env():
     return env
 
 
-def run_textlint(data, config):
-    """Return (findings, failure); failure is one of SKIP_REASONS or None."""
+def run_quiet(cmd, cwd):
+    """Run cmd with no output in its own session; return its exit code, or None if it could not start or timed out."""
+    try:
+        # Output is discarded (pipes could keep a grandchild alive past the
+        # timeout) and the run gets its own session so the whole group stops.
+        proc = subprocess.Popen(cmd, cwd=cwd, env=lint_env(), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+    except OSError:
+        return None
+    try:
+        return proc.wait(timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        return None
+
+
+def install_textlint(policy_root, tools):
+    """Copy the pinned manifest into tools and run npm ci there; return a failure reason or None."""
+    for name in TOOL_FILES:
+        try:
+            (tools/name).write_bytes((policy_root/TOOLS/name).read_bytes())
+        except OSError:
+            return 'install-failed'
+    if run_quiet(['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], tools) != 0:
+        return 'install-failed'
+    return None
+
+
+def run_textlint(data, tools, config):
+    """Return (findings, failure); failure is one of SKIP_REASONS or None. tools holds the install from install_textlint."""
     with tempfile.TemporaryDirectory(prefix='publication-lint-') as tmp:
         copy, out = Path(tmp)/'body.md', Path(tmp)/'result.json'
         copy.write_bytes(data)
-        cmd = ['npx', '-y', *[x for p in PACKAGES for x in ('-p', p)],
-               'textlint', '--config', str(config), '-f', 'json', '-o', str(out), str(copy)]
-        try:
-            # Output is discarded (pipes could keep a grandchild alive past the
-            # timeout) and the run gets its own session so the whole group stops.
-            proc = subprocess.Popen(cmd, cwd=tmp, env=lint_env(), stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    start_new_session=True)
-        except OSError:
-            return None, 'npx-failed'
-        try:
-            proc.wait(timeout=TIMEOUT)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
-            return None, 'npx-failed'
-        if not out.exists():
-            return None, 'npx-failed'
+        cmd = [str(tools/'node_modules/.bin/textlint'), '--config', str(config), '-f', 'json', '-o', str(out), str(copy)]
+        # textlint's exit code is not used: a missing result is the failure, as before.
+        if run_quiet(cmd, tools) is None or not out.exists():
+            return None, 'install-failed'
         try:
             entries = json.loads(out.read_text(encoding='utf-8'))
             if not isinstance(entries, list):
@@ -151,21 +170,26 @@ def check(args, command, inputs, state):
             raise LintBlocked('--lint-base must be the previous body, not the body being published')
     config = Path(args.policy_root)/CONFIG
     findings, suppressed = [], 0
-    for data in datas:
-        result, failure = run_textlint(data, config)
-        if failure:
-            remember_failure(state, digest, failure)
-            raise LintBlocked(f'textlint did not run ({failure}); fix the cause and retry, or '
-                              f'retry with --lint-skip {failure}')
-        lines = lines_of(data)
-        for line, rule in result:
-            text = lines[line-1] if 0 < line <= len(lines) else ''
-            if rule == 'ai-tech-writing-guideline' or english_only(text):
-                continue
-            if normalise(text) in base:
-                suppressed += 1
-                continue
-            findings.append(f'{line}:{rule}')
+    # One npm ci per call; every body is linted with the same install.
+    with tempfile.TemporaryDirectory(prefix='publication-lint-tools-') as tools:
+        failure = install_textlint(Path(args.policy_root), Path(tools))
+        for data in ([] if failure else datas):
+            result, failure = run_textlint(data, Path(tools), config)
+            if failure:
+                break
+            lines = lines_of(data)
+            for line, rule in result:
+                text = lines[line-1] if 0 < line <= len(lines) else ''
+                if rule == 'ai-tech-writing-guideline' or english_only(text):
+                    continue
+                if normalise(text) in base:
+                    suppressed += 1
+                    continue
+                findings.append(f'{line}:{rule}')
+    if failure:
+        remember_failure(state, digest, failure)
+        raise LintBlocked(f'textlint did not run ({failure}); fix the cause and retry, or '
+                          f'retry with --lint-skip {failure}')
     record = {'mode': 'checked', 'findings': len(findings), 'base_suppressed': suppressed,
               'body_sha256': digest, 'lint_base_sha256': base_sha}
     if not findings:

@@ -176,7 +176,7 @@ def main():
     parser.add_argument('--context-reviewed', action='store_true',
                         help='Root attests contextual review of all inputs and command')
     parser.add_argument('--receipt')
-    parser.add_argument('--lint-skip', help='npx-failed|textlint-error, only after prepare observed it')
+    parser.add_argument('--lint-skip', help='install-failed|textlint-error, only after prepare observed it')
     parser.add_argument('--lint-reviewed', help='value printed with the textlint findings')
     parser.add_argument('--lint-base', help='previous body; findings on its unchanged lines are ignored')
     # Separate command explicitly, so gate options cannot be confused with CLI args.

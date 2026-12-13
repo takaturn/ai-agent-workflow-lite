@@ -23,7 +23,7 @@ description: Root-only textlint check of Japanese text (preset-ai-writing and pr
 - 対象にしないものは、ユーザーへの会話の返答、子への task ファイル、英語の文章（日本語の混じらない英語の行）、Issue や PR のタイトルとする。
 - Issue・PR の本文とコメント、レビューへの返信では、`prepare` が textlint を実行する。検査が動いたか、動かなかった理由が記録されるまで公開を止める（下の「Issue・PR での手順」）。指摘が0件になることは求めない。
 - それ以外（Wiki、リポジトリの `.md`、コードのコメント、commit message）の検査は助言で、省いても指摘が出ても commit の条件は変わらない。
-- この Skill を読んでも、commit と公開の権限は増えない。`prepare` の中の npx 実行だけは前もって承認済みとする（AGENTS.md）。
+- この Skill を読んでも、commit と公開の権限は増えない。`prepare` の中で、リポジトリのロックファイルから `npm ci --ignore-scripts` を実行して textlint を動かす処理だけは前もって承認済みとする（AGENTS.md）。
 
 ## 子のエージェントとの関係
 
@@ -45,26 +45,29 @@ Writer が書いた日本語は、Root が Writer の差分を取り込んだあ
 1. 本文をファイルに書き、`--body-file <f>`（`gh api` では `-F body=@<f>`）で渡し、そのファイルを `--file` に含める。レビューへの返信も同じとする。
 2. `prepare --context-reviewed` を実行する。exit 3 は lint の段階で止まったことを示す。
 3. 「行:ルール名」の一覧が出たら、下の「指摘の扱い」で1件ずつ決める。直したら `prepare` をやり直す。対象外にする指摘だけが残ったら、一覧に添えて出た8桁の値を `--lint-reviewed <値>` に付けて `prepare` をやり直す。値は本文と指摘から決まるので、本文を変えたら値も変わる。
-4. `npx-failed` か `textlint-error` で止まったら、原因（ネットワーク、設定）を直せるか確かめる。直せなければ、同じ本文のまま10分以内に `--lint-skip <区分>` を付けてやり直し、省いたことと原因を報告に書く。
+4. `install-failed` か `textlint-error` で止まったら、原因（ネットワーク、設定）を直せるか確かめる。直せなければ、同じ本文のまま10分以内に `--lint-skip <区分>` を付けてやり直し、省いたことと原因を報告に書く。
 5. 既存の本文の書き直しでは、古い本文をファイルに書いて `--lint-base <f>` に渡す。古い本文と同じ行（チェックボックスの状態は無視）の指摘は扱わない。
 6. `publish` には、`prepare` と同じ `--target`・`--file`・コマンドを渡す。lint の引数は `publish` では使わない（`publish` は検査記録の lint の結果と本文のハッシュを照合する）。
-7. Bash ツールで `prepare` を実行するときは、待ち時間を 300000 ミリ秒にする。gitleaks（入力ごとに最大35秒）と textlint（最大100秒）を足すと、既定の待ち時間を超えることがある。途中で切れると失敗が記録されず、`--lint-skip` も使えない。
+7. Bash ツールで `prepare` を実行するときは、待ち時間を 300000 ミリ秒にする。gitleaks（入力ごとに最大35秒）、`npm ci`（最大100秒）、textlint（本文ごとに最大100秒）を足すと、既定の待ち時間を超えることがある。npm のキャッシュがない初回の実行は、`npm ci` が100秒を超えて `install-failed` になることがある。途中で切れると失敗が記録されず、`--lint-skip` も使えない。
 
 ## コマンド（Issue・PR 以外）
 
 ```bash
+cp <リポジトリ>/.agents/tools/textlint/package.json <リポジトリ>/.agents/tools/textlint/package-lock.json <作業ディレクトリ>/
+cp <写し>.md <作業ディレクトリ>/
 cd <作業ディレクトリ>
-npm_config_ignore_scripts=true npx -y -p textlint@15.8.0 -p @textlint-ja/textlint-rule-preset-ai-writing@1.7.0 -p textlint-rule-preset-ja-technical-writing@12.0.2 textlint --config <リポジトリ>/.agents/config/textlintrc.json -f json -o <作業ディレクトリ>/textlint-result.json <作業ディレクトリ>/<写し>.md
+npm ci --ignore-scripts
+./node_modules/.bin/textlint --config <リポジトリ>/.agents/config/textlintrc.json -f json -o <作業ディレクトリ>/textlint-result.json <作業ディレクトリ>/<写し>.md
 ```
 
 1. 作業ディレクトリは、リポジトリと Wiki の clone の外に `mktemp -d` で作る。Claude Code では、scratchpad の下の場所を名前の型で指定して作る（`mktemp -d "<scratchpad>/textlint.XXXXXX"`）。macOS の `mktemp` は、`TMPDIR` があると `-p` を使わないため。scratchpad そのものは使わない。
 2. 上のコマンドの `<…>` を、空白を含むパスに置き換えるときは、パスごとに引用符で囲む。
-3. 検査が終わったら、写しと `textlint-result.json` を作業ディレクトリごと消す。消すのは自分が `mktemp -d` で作ったディレクトリだけとする。npx のキャッシュは次の検査で使うので残す。
-4. 直接指定する3つのバージョンは固定する。上げるときは、この Skill を変える PR で行う。
-5. 推移的な依存は固定されない。これは受け入れたリスクで、安全とはいえない。
-6. `npm_config_ignore_scripts=true` で、取得したパッケージのインストール時のスクリプトを止める。
+3. 検査が終わったら、写しと `textlint-result.json` を作業ディレクトリごと消す。消すのは自分が `mktemp -d` で作ったディレクトリだけとする。npm のキャッシュ（`~/.npm`）は次の検査で使うので残す。`node_modules` はリポジトリと Wiki の clone の中に作らない。
+4. 版（バージョン）を変えるときは、ロックファイルを作り直し、その変更を PR で行う。PR 本文には、追加・変更されたパッケージと版の一覧（ロックファイルの差分）を書き、人が merge の前に確認する。残るリスクとして、作り直すときに、悪性の版がすでに公開されていて取り込まれることがある。
+5. 推移的な依存も、ロックファイル（`resolved` と `integrity`）で固定される。
+6. `npm ci --ignore-scripts` で、取得したパッケージのインストール時のスクリプトを止める。ただし、取得したコードは textlint を動かすときに Root の権限で動く。
 7. 実行には npm registry からの取得が要り、取得したコードをローカルで動かす。これは外部へのアクセスなので、`AGENTS.md` の承認の規定（外部アクセスには承認が要る）のとおり、承認を得てから実行する。承認の範囲はユーザーが決め、この Skill は定めない。`prepare` の中の実行は、この項の例外として前もって承認済みとする。
-8. 承認を求めるときは、コマンド、3つのバージョン、コードを取得してローカルで動かすことを1行で示す。キャッシュがあって取得が起きない実行にも承認が要るかは、ユーザーが承認の範囲として決める。
+8. 承認を求めるときは、1行で次を示す。`npm ci --ignore-scripts` でロックファイル `.agents/tools/textlint/package-lock.json` から取得すること、取得したコードをローカルで動かすこと。キャッシュがあって取得が起きない実行にも承認が要るかは、ユーザーが承認の範囲として決める。
 
 ## 何を検査するか
 
@@ -120,8 +123,8 @@ textlint の指摘は Reviewer の指摘ではない。`review-findings` は読�
 | --- | --- |
 | 指摘が出た | exit 0 で、`textlint-result.json` に、扱う指摘のうち `ai-tech-writing-guideline` 以外の項目がある |
 | 指摘が出なかった | exit 0 で、上の項目がない |
-| 検査が動かなかった | Issue・PR 以外で承認がない、または npx がパッケージの取得に失敗した（`npm error` を出して止まり、textlint が起動していない）。Issue・PR では、`prepare` がこの失敗を観察して `npx-failed` と出したときだけ |
-| textlint が異常終了した | 上の行に当たらず、exit が 0 以外、または `textlint-result.json` がない・JSON として読めない。`prepare` では、結果がないときは `npx-failed`、読めないときは `textlint-error` |
+| 検査が動かなかった | Issue・PR 以外で承認がない、または `npm ci` がパッケージの取得に失敗した、または `package.json` とロックファイルが合わない（`npm error` を出して止まり、textlint が起動していない）。Issue・PR では、`prepare` がこの失敗を観察して `install-failed` と出したときだけ |
+| textlint が異常終了した | 上の行に当たらず、exit が 0 以外、または `textlint-result.json` がない・JSON として読めない。`prepare` では、結果がないときは `install-failed`、読めないときは `textlint-error` |
 
 - `-f json -o` を付けると、指摘があっても exit 0 になる。付けないと、指摘ありも設定の誤りも exit 1 になり、区別できない。
 - 検査が動かなかったときと textlint が異常終了したときは、検査を省いて作業を止めない。Issue・PR では `--lint-skip` で記録する。どちらの場合も、省いたことと原因を報告に書く。異常終了の原因（設定の誤りなど）を直せたら、検査をやり直す。
@@ -146,5 +149,5 @@ textlint の指摘は Reviewer の指摘ではない。`review-findings` は読�
 | 既存の Issue 本文で、チェックボックスだけを切り替える | `--lint-base` に古い本文を渡し、指摘を扱わない |
 | Writer が書いた日本語の `.md` | Root が差分を取り込んだあと、自分の commit の前に検査する。子の成果の受け入れの判断には使わない |
 | 英語だけの行に出た指摘（`AGENTS.md` の英語の行の `sentence-length` など） | 扱わない |
-| Issue・PR 以外で承認がない、または npx が `npm error` で取得に失敗した | 「検査が動かなかった」。省いたことと原因を報告に書き、作業は止めない。Issue・PR では、`prepare` が `npx-failed` で止まったあとにだけ `--lint-skip npx-failed` で記録する。先回りの `--lint-skip` は止まる |
+| Issue・PR 以外で承認がない、または `npm ci` が `npm error` で取得に失敗した、または `package.json` とロックファイルが合わない | 「検査が動かなかった」。省いたことと原因を報告に書き、作業は止めない。Issue・PR では、`prepare` が `install-failed` で止まったあとにだけ `--lint-skip install-failed` で記録する。先回りの `--lint-skip` は止まる |
 | 設定ファイルが壊れていて exit 1、または `textlint-result.json` がない | 「textlint が異常終了した」。省いたことと原因を報告に書く。原因を直せたらやり直す |
