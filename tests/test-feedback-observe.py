@@ -125,6 +125,10 @@ class ObserverTest(unittest.TestCase):
         first = next(u for u in out["utterances"] if u["text"].startswith("なぜ"))
         self.assertEqual(first["session"], "aaaaaaaa")
         self.assertIn("なぜ", first["signals"]["frustration"])
+        # Words missed in the 2026-12-13 review (no other signal word in the sentence).
+        self.assertEqual(observer.signals("この結果には不満があります。やり直して")["frustration"],
+                         ["不満", "やり直して"])
+        self.assertEqual(observer.signals("この説明では不十分です")["frustration"], ["不十分"])
 
     def test_collect_without_records_and_bad_state(self):
         run = self.run_cli("collect", "--days", "7", "--repo", str(self.repo),
