@@ -95,7 +95,8 @@ def run_textlint(data, tools, config):
     with tempfile.TemporaryDirectory(prefix='publication-lint-') as tmp:
         copy, out = Path(tmp)/'body.md', Path(tmp)/'result.json'
         copy.write_bytes(data)
-        cmd = [str(tools/'node_modules/.bin/textlint'), '--config', str(config), '-f', 'json', '-o', str(out), str(copy)]
+        # Run through node so a noexec temporary directory does not stop it.
+        cmd = ['node', str(tools/'node_modules/textlint/bin/textlint.js'), '--config', str(config), '-f', 'json', '-o', str(out), str(copy)]
         # textlint's exit code is not used: a missing result is the failure, as before.
         if run_quiet(cmd, tools) is None or not out.exists():
             return None, 'install-failed'

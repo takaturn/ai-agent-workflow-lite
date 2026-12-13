@@ -2,8 +2,9 @@
 """Offline stand-in for `npm ci` and for the textlint that it installs (Issue #105 tests).
 
 As npm: fails when fake-mode says npmfail or package-lock.json is absent in the
-working directory; otherwise it writes node_modules/.bin/textlint, a shim that runs
-this file again with --textlint.
+working directory; otherwise it writes node_modules/textlint/bin/textlint.js, a shim that runs
+this file again with --textlint. The tests put a fake `node` on PATH that runs
+that shim with python3.
 
 As textlint: `textlint --config <c> -f json -o <out> <file>` with the old fake-npx
 behaviour (modes clean and badjson).
@@ -20,13 +21,14 @@ mode = (here/'fake-mode').read_text().strip() if (here/'fake-mode').exists() els
 
 
 def npm(args):
+    (here/'fake-npm-env').write_text(json.dumps(sorted(os.environ)))
     with (here/'fake-npm-calls').open('a') as calls:
         calls.write(' '.join(args) + '\n')
     if mode == 'npmfail' or not Path('package-lock.json').exists():
         sys.exit(1)
-    bin_dir = Path('node_modules/.bin')
+    bin_dir = Path('node_modules/textlint/bin')
     bin_dir.mkdir(parents=True, exist_ok=True)
-    shim = bin_dir/'textlint'
+    shim = bin_dir/'textlint.js'
     shim.write_text('#!/usr/bin/env python3\nimport os, sys\n'
                     f'os.execv(sys.executable, [sys.executable, {str(me)!r}, "--textlint", *sys.argv[1:]])\n')
     shim.chmod(0o700)

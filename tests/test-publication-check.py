@@ -301,6 +301,8 @@ class LintGateTest(PublicationFixture):
         super().setUp()
         shutil.copy(FAKE_NPM, self.bin/'npm')
         (self.bin/'npm').chmod(0o700)
+        (self.bin/'node').write_text('#!/bin/sh\nexec python3 "$@"\n')
+        (self.bin/'node').chmod(0o700)
         (self.bin/'gh').write_text('#!/bin/sh\necho sent > "$GH_MARKER"\n')
         (self.bin/'gh').chmod(0o700)
         self.env.update(GH_MARKER=str(self.marker), GH_TOKEN='fixture-token', HTTPS_PROXY='http://proxy.invalid')
@@ -336,9 +338,10 @@ class LintGateTest(PublicationFixture):
         self.assertNotEqual(self.lint('--lint-reviewed', '00000000').returncode, 0)
         path, lint = self.receipt(self.lint('--lint-reviewed', token))
         self.assertEqual((lint['mode'], lint['findings'], lint['reviewed']), ('checked', 1, token))
-        env = json.loads((self.bin/'fake-env').read_text())
-        self.assertNotIn('GH_TOKEN', env)
-        self.assertIn('HTTPS_PROXY', env)
+        for record in ('fake-env', 'fake-npm-env'):  # textlint and npm ci, which fetches
+            env = json.loads((self.bin/record).read_text())
+            self.assertNotIn('GH_TOKEN', env)
+            self.assertIn('HTTPS_PROXY', env)
         self.assertEqual(self.invoke('publish', '--receipt', path, command=self.gh).returncode, 0)
         self.assertTrue(self.marker.exists())
 
