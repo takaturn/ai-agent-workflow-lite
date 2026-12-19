@@ -14,7 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 # Stored in every state header and checked on read, so the text stays fixed;
-# a slot covers Herdr children (run-agent) and eval-run.py trials (run-eval).
+# a slot covers Herdr children (run-agent); run-eval is kept for old states and has no runner.
 UNIT = "reserved child launch slots"
 PATHS = ("run-agent", "run-eval")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")

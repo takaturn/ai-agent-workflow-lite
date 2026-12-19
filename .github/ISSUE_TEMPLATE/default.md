@@ -42,7 +42,3 @@ labels: []
 
 ## 関連
 Refs #
-
-## レビュー深度の記録（#10）
-- [ ] `review-depth-router` でレビュー深度を判定し、結果を PR に短く記録する
-- [ ] Reviewer を起動した場合は、Reviewer にも採点してもらい [Wiki](https://github.com/takaturn/ai-agent-workflow-lite/wiki/Issue-10-Review-Depth-Agreement) に追記する。起動しなかった場合は「起動なし・追記不要」と PR に書く

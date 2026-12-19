@@ -17,20 +17,10 @@ jobs:
         run: python3 tests/test-publication-check.py
       - name: Task launch reservations (model-free)
         run: python3 tests/test-launch-gate.py
-      - name: Review depth routing (model-free)
-        run: python3 tests/test-review-depth-router.py
       - name: Claude Code skill symlinks (model-free)
         run: python3 tests/test-skill-links.py
       - name: User feedback observer (model-free)
         run: python3 tests/test-feedback-observe.py
-
-  # A job of its own so guards stays short (Issue #74); no extra packages.
-  eval:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Evaluation trial runner (model-free)
-        run: python3 tests/test-eval-run.py
 
   # Delegation and Herdr lifecycle against mocks; no extra packages.
   herdr:
@@ -39,8 +29,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Agent delegation hook (model-free)
         run: python3 tests/test-agent-delegation-hook.py
-      - name: Lesson gate before child launches (model-free)
-        run: python3 tests/test-lesson-gate.py
       - name: Root completion and session dispatch (model-free)
         run: |
           python3 tests/test-root-exit-check.py
@@ -55,8 +43,6 @@ jobs:
         run: python3 tests/test-pair-order.py
       - name: Root acceptance and cleanup gates (mocked Herdr)
         run: python3 tests/test-finish-agent.py
-      - name: History audit fixtures (model-free)
-        run: python3 tests/test-history-audit-fixtures.py
       - name: Bash syntax
         run: |
           for script in .agents/scripts/*.sh tests/*.sh; do
@@ -105,7 +91,7 @@ jobs:
 
   # Informational only (tests/README.md): never fails the workflow.
   step-times:
-    needs: [guards, eval, herdr, ruff]
+    needs: [guards, herdr, ruff]
     if: always()
     continue-on-error: true
     runs-on: ubuntu-latest
