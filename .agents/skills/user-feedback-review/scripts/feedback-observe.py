@@ -205,24 +205,28 @@ def read_utterances(dirs, since, roots=None):
 
 
 def approvals(root, since):
+    """Count approvals recorded with launch-gate approve; automatic ones (auto-) are not asks (Issue #138)."""
     counts, skipped = {}, 0
     base = Path(root) / "launch-gate"
     if base.is_dir():
-        for path in sorted(base.glob("*/plan-confirmations.jsonl")):
+        for path in sorted(base.glob("*/state.json")):
             try:
-                handle = open(path, encoding="utf-8", errors="replace")  # noqa: SIM115
-            except OSError:
+                records = json.loads(path.read_text(encoding="utf-8", errors="replace"))["approvals"]
+                if not isinstance(records, list):
+                    raise TypeError("approvals is not a list")
+            except (OSError, ValueError, TypeError, KeyError):
                 skipped += 1
                 continue
-            with handle:
-                for line in handle:
-                    try:
-                        when = parse_time(json.loads(line).get("confirmed_at"))
-                    except (ValueError, TypeError, AttributeError):
-                        skipped += 1
+            for record in records:
+                try:
+                    if record["reference"].startswith("auto-"):
                         continue
-                    if when >= since:
-                        counts[path.parent.name] = counts.get(path.parent.name, 0) + 1
+                    when = parse_time(record.get("at"))
+                except (ValueError, TypeError, AttributeError, KeyError):
+                    skipped += 1
+                    continue
+                if when >= since:
+                    counts[path.parent.name] = counts.get(path.parent.name, 0) + 1
     return {"tasks": len(counts), "tasks_with_multiple": sum(1 for n in counts.values() if n >= 2),
             "total": sum(counts.values())}, skipped
 

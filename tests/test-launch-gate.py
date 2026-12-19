@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Model-free tests of task-wide launch reservations and approval history."""
 import concurrent.futures
-import hashlib
 import json
 import os
 import subprocess
@@ -16,7 +15,8 @@ class LaunchGateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.env = {**os.environ, "XDG_STATE_HOME": self.tmp.name}
+        # LAUNCH_LIMIT=0 keeps the approval-only behaviour; the automatic tests set their own.
+        self.env = {**os.environ, "XDG_STATE_HOME": self.tmp.name, "LAUNCH_LIMIT": "0"}
         self.worktree = str(Path(self.tmp.name) / "work")
         Path(self.worktree).mkdir()
 
@@ -158,89 +158,6 @@ class LaunchGateTest(unittest.TestCase):
         self.assertEqual(self.status("prelaunch")["reservations"][0]["status"], "prelaunch_error")
         self.reserve("prelaunch", "retry", ok=False)
 
-    def write_plan(self, task, launches, name="plan.json", mode=0o600):
-        plans = Path(self.tmp.name) / "plans"
-        plans.mkdir(exist_ok=True)
-        path = plans / name
-        raw = json.dumps({"task_id": task, "launches": [
-            {"provider": "fixture-provider", "model": m, "count": c} for m, c in launches]}).encode()
-        path.write_bytes(raw)
-        path.chmod(mode)
-        return path, hashlib.sha256(raw).hexdigest()
-
-    def approve_plan(self, task, plan, answer=None):
-        """show-plan when answer is None, else approve-plan --confirm answer."""
-        extra = ["show-plan", "--plan", str(plan)] if answer is None else \
-            ["approve-plan", "--plan", str(plan), "--confirm", answer]
-        result = subprocess.run(["python3", str(GATE), "--task-id", task, "--worktree", self.worktree, *extra],
-                                env=self.env, text=True, capture_output=True, stdin=subprocess.DEVNULL, check=False)
-        if answer is None:
-            return result
-        return result.returncode, result.stdout + result.stderr
-
-    def test_plan_confirmation_records_all_pairs_once(self):
-        plan, digest = self.write_plan("plan", [("fixture-model", 2), ("second-model", 1)])
-        result = self.approve_plan("plan", plan)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse((Path(self.tmp.name) / "ai-agent-workflow-lite/launch-gate/plan").exists())
-        self.assertIn(digest, result.stdout)
-        self.assertIn("--confirm " + digest[:8], result.stdout)
-        self.assertIn("TOTAL: 3", result.stdout)
-        # A plan line without path keeps the run-agent path.
-        self.assertIn("fixture-model: 2 launches (path run-agent)", result.stdout)
-        self.assertFalse((Path(self.tmp.name) / "ai-agent-workflow-lite/launch-gate/plan/state.json").exists())
-        for wrong in ("00000000", digest, ""):
-            code, output = self.approve_plan("plan", plan, answer=wrong)
-            self.assertNotEqual(code, 0, output)
-        self.assertFalse((Path(self.tmp.name) / "ai-agent-workflow-lite/launch-gate/plan/state.json").exists())
-        code, output = self.approve_plan("plan", plan, answer=digest[:8])
-        self.assertEqual(code, 0, output)
-        data = self.status("plan")
-        self.assertEqual([a["reference"] for a in data["approvals"]], [digest[:16] + "-1", digest[:16] + "-2"])
-        log = Path(self.tmp.name) / "ai-agent-workflow-lite/launch-gate/plan/plan-confirmations.jsonl"
-        self.assertEqual(json.loads(log.read_text())["plan_sha256"], digest)
-        # A restored copy of a used plan is refused before prompting.
-        plan, _ = self.write_plan("plan", [("fixture-model", 2), ("second-model", 1)])
-        code, output = self.approve_plan("plan", plan, answer=digest[:8])
-        self.assertNotEqual(code, 0, output)
-        self.assertIn("already used", output)
-        # An interrupted append (no trailing newline) does not block completing the record.
-        log.write_text(log.read_text() + '{"plan_sha256": "trunc')
-        self.assertIn("already used", self.approve_plan("plan", plan, answer=digest[:8])[1])
-        # Same pairs under a new label are a distinct plan and add allowance.
-        # run-eval has had no runner since Issue #134, so a plan line naming it is refused.
-        plan2 = Path(self.tmp.name) / "plans/plan2.json"
-        refused = json.dumps({"task_id": "plan", "label": "second", "launches": [
-            {"provider": "fixture-provider", "model": "fixture-model", "count": 1, "path": "run-eval"}]}).encode()
-        plan2.write_bytes(refused)
-        plan2.chmod(0o600)
-        self.assertIn("invalid plan path", self.approve_plan("plan", plan2).stderr)
-        raw2 = json.dumps({"task_id": "plan", "label": "second", "launches": [
-            {"provider": "fixture-provider", "model": "fixture-model", "count": 1},
-            {"provider": "fixture-provider", "model": "second-model", "count": 1, "path": "run-agent"}]}).encode()
-        plan2.write_bytes(raw2)
-        self.assertIn("fixture-model: 1 launches (path run-agent)", self.approve_plan("plan", plan2).stdout)
-        self.assertEqual(self.approve_plan("plan", plan2, answer=hashlib.sha256(raw2).hexdigest()[:8])[0], 0)
-        # Recording plan2 dropped the truncated tail, so later plan operations still parse the log.
-        self.assertNotIn("trunc", log.read_text())
-        self.assertIn("already used", self.approve_plan("plan", plan).stderr)
-        self.assertIn("already used", self.approve_plan("plan", plan2).stderr)
-        # Even without the provenance log, deterministic references never double count.
-        log.unlink()
-        code, output = self.approve_plan("plan", plan, answer=digest[:8])
-        self.assertEqual(code, 0, output)
-        approvals = self.status("plan")["approvals"]
-        self.assertEqual(len(approvals), 4)
-        self.assertEqual(approvals[-1]["paths"], ["run-agent"])
-        self.reserve("plan", "one")
-        self.reserve("plan", "two")
-        self.reserve("plan", "three")
-        self.reserve("plan", "four", ok=False)
-        self.reserve("plan", "second", model="second-model")
-        self.reserve("plan", "second-again", model="second-model")
-        # The removed path is refused for new reservations.
-        self.reserve("plan", "eval-one", path="run-eval", ok=False)
-
     def test_old_state_with_run_eval_still_loads(self):
         # Issue #134: an approval recorded before run-eval was removed keeps the state readable,
         # but it cannot be spent, and nothing new can name the path.
@@ -256,41 +173,85 @@ class LaunchGateTest(unittest.TestCase):
                   "--model", "fixture-model", "--additional-launches", "1", "--paths", "run-eval", ok=False)
         self.assertEqual(len(self.status("legacy")["approvals"]), 1)
 
-    def test_plan_partial_conflict_and_limit_write_nothing(self):
-        plan, digest = self.write_plan("atomic", [("fixture-model", 1), ("second-model", 1)])
-        self.approve("atomic", 5, model="second-model", reference=digest[:16] + "-2")
-        before = self.status("atomic")
-        code, output = self.approve_plan("atomic", plan, answer=digest[:8])
-        self.assertNotEqual(code, 0, output)
-        self.assertEqual(self.status("atomic"), before)
-        plan, digest = self.write_plan("big", [("fixture-model", 15), ("second-model", 6)], name="big.json")
-        code, output = self.approve_plan("big", plan, answer=digest[:8])
-        self.assertNotEqual(code, 0, output)
-        self.assertIn("exceeds limit", output)
-        plan, digest = self.write_plan("mode", [("fixture-model", 1)], name="mode.json", mode=0o644)
-        self.assertNotEqual(self.approve_plan("mode", plan).returncode, 0)
-        # Terminal control characters in a model name are rejected before display.
-        plan, digest = self.write_plan("ctrl", [("fixture-model\x1b[2J", 1)], name="ctrl.json")
-        result = self.approve_plan("ctrl", plan)
-        self.assertNotIn("\x1b", result.stdout)
-        self.assertIn("invalid plan provider/model", result.stderr)
-        # A plan reached through a symlinked parent inside the worktree is rejected.
-        inside = Path(self.worktree) / "plan.json"
-        inside.write_bytes(plan.read_bytes().replace(b"\\u001b[2J", b""))
-        inside.chmod(0o600)
-        link = Path(self.tmp.name) / "plans/link"
-        link.symlink_to(self.worktree)
-        self.assertIn("outside the worktree", self.approve_plan("ctrl", link / "plan.json").stderr)
-        # An unwritable provenance log prevents any state write.
-        plan, digest = self.write_plan("log", [("fixture-model", 1)], name="log.json")
-        task_dir = Path(self.tmp.name) / "ai-agent-workflow-lite/launch-gate/log"
-        task_dir.mkdir(parents=True)
-        log = task_dir / "plan-confirmations.jsonl"
-        log.write_text("")
-        log.chmod(0o400)
-        code, output = self.approve_plan("log", plan, answer=digest[:8])
-        self.assertNotEqual(code, 0, output)
-        self.assertFalse((task_dir / "state.json").exists())
+    def test_automatic_allowance_up_to_limit(self):
+        # Issue #138: no approval step; each reserve adds one automatic approval while under the limit.
+        self.env["LAUNCH_LIMIT"] = "2"
+        first = self.reserve("auto", "one").stdout.strip()
+        self.reserve("auto", "two", model="second-model")
+        data = self.status("auto")
+        self.assertEqual([a["reference"] for a in data["approvals"]], ["auto-1", "auto-2"])
+        self.assertEqual([a["additional_launches"] for a in data["approvals"]], [1, 1])
+        self.assertEqual(data["stop"]["reason"], "limit_reached")
+        result = self.reserve("auto", "three", ok=False)
+        self.assertIn("task stopped: limit_reached", result.stderr)
+        self.call("auto", "finish", "--reservation-id", first, "--outcome", "returned")
+        # A recorded approval adds launches beyond the limit.
+        self.approve("auto", 1)
+        self.assertEqual(self.status("auto")["stop"]["reason"], None)
+        self.reserve("auto", "approved")
+        self.reserve("auto", "after", ok=False)
+        self.assertEqual(len(self.status("auto")["reservations"]), 3)
+
+    def test_automatic_limit_keeps_unused_approvals(self):
+        # Reaching the automatic limit with another approval still open does not stop the task.
+        self.env["LAUNCH_LIMIT"] = "1"
+        self.approve("mixed", 1, model="second-model")
+        self.reserve("mixed", "auto-one")
+        result = self.reserve("mixed", "auto-two", ok=False)
+        self.assertIn("automatic launch limit reached", result.stderr)
+        self.assertEqual(self.status("mixed")["stop"]["reason"], None)
+        self.reserve("mixed", "approved", model="second-model")
+        self.assertEqual(self.status("mixed")["stop"]["reason"], "limit_reached")
+
+    def test_automatic_default_limit_and_invalid_values(self):
+        del self.env["LAUNCH_LIMIT"]
+        for number in range(6):
+            self.reserve("default", f"run-{number}")
+        self.reserve("default", "seventh", ok=False)
+        self.assertEqual(len(self.status("default")["reservations"]), 6)
+        for value in ("-1", "x", "1.5", ""):
+            self.env["LAUNCH_LIMIT"] = value
+            self.assertIn("LAUNCH_LIMIT", self.reserve("invalid", "one", ok=False).stderr)
+        self.assertFalse((Path(self.tmp.name) / "ai-agent-workflow-lite/launch-gate/invalid/state.json").exists())
+        # auto- references stay reserved for automatic approvals.
+        result = self.call("default", "approve", "--approval-ref", "auto-9", "--provider", "fixture-provider",
+                           "--model", "fixture-model", "--additional-launches", "1", "--paths", "run-agent", ok=False)
+        self.assertIn("reserved for automatic approvals", result.stderr)
+
+    def test_stop_before_first_launch_blocks_automatic_reserve(self):
+        self.env["LAUNCH_LIMIT"] = "6"
+        self.call("early-stop", "stop")
+        self.assertIn("task stopped: explicit_stop", self.reserve("early-stop", "one", ok=False).stderr)
+        self.assertEqual(self.status("early-stop")["reservations"], [])
+
+    def test_old_limit_stop_and_auto_reference_from_old_states(self):
+        # A limit stop recorded under the approval-only rules leaves the automatic launches usable.
+        self.approve("old-limit", 1)
+        self.reserve("old-limit", "one")
+        self.assertEqual(self.status("old-limit")["stop"]["reason"], "limit_reached")
+        self.env["LAUNCH_LIMIT"] = "1"
+        self.reserve("old-limit", "auto")
+        self.assertEqual(self.status("old-limit")["stop"]["reason"], "limit_reached")
+        # approve used to accept auto- references; the next automatic one takes a free number.
+        state = Path(self.tmp.name) / "ai-agent-workflow-lite/launch-gate/old-ref/state.json"
+        self.approve("old-ref", 1, model="second-model")
+        data = json.loads(state.read_text())
+        data["approvals"][0]["reference"] = "auto-1"
+        state.write_text(json.dumps(data))
+        self.env["LAUNCH_LIMIT"] = "2"
+        self.reserve("old-ref", "one")
+        self.assertEqual([a["reference"] for a in self.status("old-ref")["approvals"]], ["auto-1", "auto-2"])
+
+    def test_automatic_parallel_reservations_respect_limit(self):
+        self.env["LAUNCH_LIMIT"] = "3"
+        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+            outcomes = list(pool.map(lambda n: subprocess.run(
+                ["python3", str(GATE), "--task-id", "auto-shared", "--worktree", self.worktree, "reserve",
+                 "--provider", "fixture-provider", "--model", "fixture-model",
+                 "--path", "run-agent", "--run-id", f"run-{n}"],
+                env=self.env, text=True, capture_output=True, check=False), range(10)))
+        self.assertEqual(sum(r.returncode == 0 for r in outcomes), 3)
+        self.assertEqual(len(self.status("auto-shared")["reservations"]), 3)
 
     def test_legacy_state_fixture_still_reserves(self):
         state = Path(self.tmp.name) / "ai-agent-workflow-lite/launch-gate/legacy/state.json"

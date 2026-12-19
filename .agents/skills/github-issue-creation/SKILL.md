@@ -22,7 +22,7 @@ Issue の案（新しい Issue と、既存 Issue の本文の書き直し）を
    - 文章の規則の変更は、期待する結果を付けた境界の事例（対象になる例・ならない例）で確かめる。
    - 確かめられない項目は、その理由を本文に書く。
    - 項目ごとに、実現できる根拠（ファイルと行、既存のテストへの影響）を本文に書く。
-4. **検証:** 対象の案は、Reviewer の敵対的な検証を通してから、検証済みの案として示す。示すときは、指摘とそれぞれの判定（`review-findings` の FIX/SKIP/STOP）を添える。起動の承認は既存の手順（`launch-gate`）による。判定は `review-findings` のとおりに記録する。承認・Reviewer の枠・Herdr・承認済みの provider が使えない間は、未検証であることと、何が欠けているかを示したうえで案を見せてよい。built-in subagent をこの検証の代わりにしない。未検証であることを示したあとでユーザーが承認した場合は（内容の指定だけでは、未検証を承知した承認としない）書き込んでよいが、本文に「未検証」と欠けている検証を書き、検証済みとは扱わない。
+4. **検証:** 対象の案は、Reviewer の敵対的な検証を通してから、検証済みの案として示す。示すときは、指摘とそれぞれの判定（`review-findings` の FIX/SKIP/STOP）を添える。起動は `launch-gate` の上限（または記録した承認）の範囲で行う。判定は `review-findings` のとおりに記録する。起動の上限・Reviewer の枠・Herdr・承認済みの provider が使えない間は、未検証であることと、何が欠けているかを示したうえで案を見せてよい。built-in subagent をこの検証の代わりにしない。未検証であることを示したあとでユーザーが承認した場合は（内容の指定だけでは、未検証を承知した承認としない）書き込んでよいが、本文に「未検証」と欠けている検証を書き、検証済みとは扱わない。
 5. **既存の規則との関係:** この節で省けるのは、この節が加える案の検証だけである。AGENTS.md と `orchestrate` の必須の独立レビューの条件に当たる案には、この節の対象外でも引き続き適用される。
 6. **規模の確認:** 検証の指摘を直すときは、ユーザーと合意した範囲・受入条件・権限との差分を確かめる。範囲を超える変更（新しい仕組みや接点を加える、合意したものより権限や条件を緩める）が必要な指摘は `review-findings` の STOP とし、理由を示して、範囲を広げてよいかをユーザーに確かめる。合意した範囲の中で、エラーの事例を足す・表現を正すといった修正は、確かめずに行ってよい。
 
@@ -49,19 +49,15 @@ Issue の案（新しい Issue と、既存 Issue の本文の書き直し）を
 
 ## 公開前チェック
 
-1. 送る内容をすべてファイルに固定する。本文は `--body-file` に渡すファイルにする。タイトル・ラベル名・ラベルの説明など本文以外の値も、1つのファイルに書き出して固定する。`prepare` は `--file` か `--git-range` を少なくとも1つ必要とするので、ラベルやタイトルだけの変更でもこのファイルを渡す。
-2. Root はファイルとコマンドを文脈確認してから、同じ入力・同じコマンドで `prepare --context-reviewed` と `publish` を実行する。コマンドの中のタイトルやラベル名は、固定したファイルの値と一致させる。`--body-file` のパスが `--file` に含まれることも同じく確かめる。この一致はスクリプトが確かめるものではなく、Root が文脈確認で確かめる（スクリプトはファイルとコマンドをそれぞれ検査する）。`prepare` と `publish` では、`--target`、`--file` の並び、コマンドを完全に同じにする。タイトルに `'` を含むときは、引用符の付け方に気をつける。
+1. 送る内容をすべてファイルに固定する。本文は `--body-file` に渡すファイルにする。タイトル・ラベル名・ラベルの説明など本文以外の値も、1つのファイルに書き出して固定する。`publication-check.py` は `--file` か `--git-range` を少なくとも1つ必要とするので、ラベルやタイトルだけの変更でもこのファイルを渡す。
+2. Root はファイルとコマンドを文脈確認してから、1回のコマンドで検査と送信をする（Issue #138）。コマンドの中のタイトルやラベル名は、固定したファイルの値と一致させる。`--body-file` のパスが `--file` に含まれることも確かめる（本文のファイルはスクリプトも確かめるが、タイトルやラベル名の一致は Root が確かめる）。タイトルに `'` を含むときは、引用符の付け方に気をつける。
    ```bash
-   python3 .agents/scripts/publication-check.py prepare --policy-root "$PWD" \
-     --target <owner>/<repo>:issue:new --file <本文ファイル> --file <値のファイル> \
-     --context-reviewed -- gh issue create --title '<タイトル>' --label 'priority:P2' --body-file <本文ファイル>
-   python3 .agents/scripts/publication-check.py publish --policy-root "$PWD" \
-     --target <owner>/<repo>:issue:new --file <本文ファイル> --file <値のファイル> \
-     --receipt <prepareが出力した記録> -- gh issue create --title '<タイトル>' --label 'priority:P2' --body-file <本文ファイル>
+   python3 .agents/scripts/publication-check.py --file <本文ファイル> --file <値のファイル> \
+     -- gh issue create --title '<タイトル>' --label 'priority:P2' --body-file <本文ファイル>
    ```
-   ラベルやタイトルだけの変更（例: `gh issue edit <番号> --add-label ...`、`gh label create ...`）は、`--target` を `<owner>/<repo>:issue:<番号>` や `<owner>/<repo>:label:<名前>` にし、`--file` には値のファイルだけを渡す。
-   `-b`／`--body` や `gh` を包んだコマンド（`env gh`、`bash -c`）は止まるので使わない（Issue #106）。`prepare` は textlint を実行しない（Issue #136）。
-3. 1回の外部書き込みごとに検査記録を作る。記録は使い回さない。`publish` は送る前に記録を使用済みにするので、送信に失敗したときも新しい `prepare` が必要になる。やり直す前に、`gh issue list --search '<タイトル>' --state all` や `gh label list` で、失敗に見えても実際には作られていないかを確かめ、二重に作らない。
+   ラベルやタイトルだけの変更（例: `gh issue edit <番号> --add-label ...`、`gh label create ...`）は、`--file` に値のファイルだけを渡す。
+   `-b`／`--body` や `gh` を包んだコマンド（`env gh`、`bash -c`）は止まるので使わない（Issue #106）。textlint は実行しない（Issue #136）。
+3. 送信に失敗したときは、やり直す前に、`gh issue list --search '<タイトル>' --state all` や `gh label list` で、失敗に見えても実際には作られていないかを確かめ、二重に作らない。
 
 ## 作ったあとの読み戻し
 

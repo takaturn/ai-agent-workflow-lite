@@ -60,13 +60,9 @@ Wiki に書かれていたノウハウを使わなかったと、あとで分か
 ## 公開の手順
 
 1. Wiki の手元の clone で `git fetch` し、`git symbolic-ref refs/remotes/origin/HEAD` で `<remote-base>` を確かめる（2026-11-07 時点では `origin/master`）。最新の `<remote-base>` の上で編集し、commit する。
-2. 公開前チェックは、Wiki の clone から実行する場合も、本体のリポジトリを `--policy-root` に指定する（AGENTS.md の publication-check の規定）。`prepare --context-reviewed` と `publish` に、同じ `--git-range <remote-base>..HEAD` と同じ push コマンドを渡す。
+2. 送る commit を文脈確認してから、Wiki の clone で本体の公開前チェックを1回実行する（AGENTS.md の publication-check の規定）。
    ```bash
-   python3 <本体>/.agents/scripts/publication-check.py prepare --policy-root <本体> \
-     --target <owner>/<repo>:wiki --git-range origin/master..HEAD --context-reviewed -- \
-     git push origin HEAD:master
-   python3 <本体>/.agents/scripts/publication-check.py publish --policy-root <本体> \
-     --target <owner>/<repo>:wiki --git-range origin/master..HEAD --receipt <prepareが出力した記録> -- \
+   python3 <本体>/.agents/scripts/publication-check.py --git-range origin/master..HEAD -- \
      git push origin HEAD:master
    ```
 3. 書き込んだら、公開されたページを読み戻す。`git fetch` 後に `git rev-parse origin/master` が手元の commit と一致し、`git diff <手元のcommit> origin/master` が空であることを確かめる。一致を確かめるまで、PR や Issue に「記録済み」と書かない。
@@ -83,7 +79,7 @@ Wiki に書かれていたノウハウを使わなかったと、あとで分か
    4. 同じ学びがなければ、関係する開いている Issue を追記先の候補にする（`--state open`）。閉じた Issue は、近い話題を確かめるために `--state all` で探してよいが、追記先にしない。開いている候補がなければ新しい Issue の案にし、関係する閉じた Issue は本文の「関係」に挙げる。Issue の作成は `github-issue-creation` の手順に従う。
 3. **Root は、コメントや Issue を自分の判断だけで投稿しない。** 投稿する本文と投稿先をユーザーに示し、承認を得てから投稿する。投稿後に取り消しても、公開された事実は残る。
 4. 開いている既存の Issue への追記は、Issue 本文ではなくコメントで行う（Issue 本文は仕様であり、全文を書き直す運用を保つ）。
-5. 投稿の前に公開前チェック（`prepare --context-reviewed` と `publish`）を通し、投稿後に読み戻す。会話やプロンプトの引用は載せない。
+5. 投稿の前に公開前チェック（`publication-check.py`）を通し、投稿後に読み戻す。会話やプロンプトの引用は載せない。
 6. 繰り返し出てきた学びは、Skill の作成または既存 Skill の改善の Issue にする。Skill の変更は保護対象なので、PR の merge でユーザーの確認を経る。
 7. Issue か Skill に移った内容は Wiki から取り除く（同じ内容を2か所に置かない）。
    1. 進め方の学びを Issue にしたとき（新しい Issue、または開いている Issue へのコメント）は、Wiki の同じ学びを取り除く。

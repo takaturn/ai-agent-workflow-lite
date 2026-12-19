@@ -100,8 +100,10 @@ class ObserverTest(unittest.TestCase):
         for task, times in {"t1": [ago(days=1), ago(days=2)], "t2": [ago(days=1)],
                             "t3": [ago(days=20), ago(days=1)]}.items():
             (gate / task).mkdir(parents=True)
-            rows = [json.dumps(dict(confirmed_at=t)) for t in times]
-            (gate / task / "plan-confirmations.jsonl").write_text("\n".join(rows + ["oops"]) + "\n")
+            # Approvals recorded with approve count; automatic ones (auto-) do not (Issue #138).
+            rows = [dict(reference=f"ask-{n}", at=t) for n, t in enumerate(times)]
+            rows += [dict(reference="auto-1", at=ago(days=1)), dict(reference="bad", at="oops")]
+            (gate / task / "state.json").write_text(json.dumps(dict(approvals=rows)))
 
         run = self.run_cli("collect", "--days", "7", "--repo", str(self.listed),
                            "--projects-dir", str(self.projects))

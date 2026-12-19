@@ -14,7 +14,7 @@ CLI から **必要なときだけサブエージェントを起動し、その�
 - `.agents/scripts/run-agent.sh`: 1体を起動し、短い結果を回収する薄いアダプタ
 - `.agents/scripts/finish-agent.sh`: Rootの明示的な成果受入を記録し、本人・状態照合とlayout確認付きで当該Paneを片付ける
 - `.agents/scripts/run-pair.sh`: 独立した2割当を事前確認し、別worktree・別Paneで起動して結果を識別する
-- `.agents/scripts/launch-gate.py`: 承認済みタスクの子CLI起動回数を外部stateで予約する
+- `.agents/scripts/launch-gate.py`: タスクごとの子CLI起動回数を外部stateで予約し、上限（既定6回）で止める
 - `.agents/scripts/session-tokens.py`: 子CLIが手元に残すセッション記録から、そのrunのトークン数（Claudeは費用も）を集計して `summary.json` の `token_usage` に入れる。対象のセッションがちょうど1つに決まらなければ `null`
 - `.agents/scripts/select-model.jq`: `run-agent.sh` とテストが共有する、role・tier からモデルと effort を選ぶ判定（不正なら何も返さない）
 - `.agents/config/models.json`: role（implement / review）ごとの light / standard / deep の明示マッピングと、providerごとの許可effort一覧
@@ -37,14 +37,11 @@ bash tests/test-runner.sh
 # デモ用タスクファイル。秘密情報は書かない。
 printf '%s\n' 'READMEの誤字を一箇所だけ修正し、差分を確認して報告する。' > /tmp/ai-work-demo.txt
 export LAUNCH_TASK_ID=issue-51-demo # 同じタスクの全worktree・再開で固定
-# 以下はユーザーの明示承認が既にある場合だけ実行する。
-python3 .agents/scripts/launch-gate.py --task-id "$LAUNCH_TASK_ID" --worktree "$PWD" approve \
-  --approval-ref '<承認記録の参照>' --provider claude --model claude-haiku-5-5 \
-  --additional-launches 1 --paths run-agent
+# ユーザーが実行を承認した作業だけを委譲する。起動はタスクごとに6回まで自動で許可される。
 bash .agents/scripts/run-agent.sh implement claude light /tmp/ai-work-demo.txt
 ```
 
-`run-agent.sh` の引数は `<implement|review> <codex|claude> <light|standard|deep> <task-file> [--worktree <worker-id> <issue> <absolute-path>]` です。割り当てた Writer は `--worktree` を付けて起動し、runner が `check-worker-worktree.sh` で確かめた worktree を子の cwd にします（Issue #77。受け付ける worktree の形は orchestrate の Delegate with Herdr）。既定は `claude` で、`codex` は承認済みproviderとして選ぶ場合に残しています（旧名 `claude-only` は受け付けません）。**ユーザーが実行を承認した作業**を Root が委譲することを想定しています。Shell/CI のテストは Root が直接実行し、検証専用AIはデフォルトで起動しません。CLI 側の権限・組織ポリシーを上書きするものではありません。
+`run-agent.sh` の引数は `<implement|review> <codex|claude> <light|standard|deep> <task-file> [--worktree <worker-id> <issue> <absolute-path>]` です。割り当てた Writer は `--worktree` を付けて起動し、runner が `check-worker-worktree.sh` で確かめた worktree を子の cwd にします（Issue #77。受け付ける worktree の形は orchestrate の Delegate with Herdr）。既定は `claude` で、`codex` はユーザーが選んだproviderとして使う場合に残しています（旧名 `claude-only` は受け付けません）。**ユーザーが実行を承認した作業**を Root が委譲することを想定しています。Shell/CI のテストは Root が直接実行し、検証専用AIはデフォルトで起動しません。CLI 側の権限・組織ポリシーを上書きするものではありません。
 
 ## モデル構成（Issue #43）
 
@@ -68,36 +65,30 @@ bash .agents/scripts/run-agent.sh implement claude light /tmp/ai-work-demo.txt
 - 子の最終応答の本文は、`session-result.py` が同じセッション記録から取り出し、runの状態ディレクトリの `result.md`（0600、32KiB以下）に保存します（Issue #71）。`summary.json` の `result_path`／`result_bytes` に場所と大きさを記録し、Rootはこれを1回だけ全文読みます。プロンプトと途中の記録は保存しません。`result.md` は `summary.json` と同じく自動では消しません。本文はそのまま保存されるため、taskで秘密を出力しないよう子に伝えます。
   - 使うのは、同じworktree・開始から120秒以内・最初のRootのプロンプトが `Task from Root:` とtaskの先頭行で始まる記録がちょうど1つで、完了（Codexの `task_complete`、Claudeの `end_turn`）が確かめられ、本文が空でないときだけです。どれかが崩れたら `null` にし、従来どおり画面の120行を出します。実行の成否は変えません。
   - 限界: 識別子がないことは上と同じです。本文を取り違えるとRootの受け入れの判断に響くため、迷う場合はすべて `null` にします。CLIの記録の形式が変わった場合も `null` になります。
-- モデルの提供終了の通知（Anthropic・OpenAI の deprecations ページ）を見たら、`models.json` の該当値を差し替えます。差し替えるまで、該当 tier は起動前に失敗します。launch-gate の承認は provider＋model 単位のため、新しいモデルには新しい承認が必要です。
+- モデルの提供終了の通知（Anthropic・OpenAI の deprecations ページ）を見たら、`models.json` の該当値を差し替えます。差し替えるまで、該当 tier は起動前に失敗します。`approve` で記録した承認は provider＋model 単位のため、新しいモデルでは使えません（自動の許可は上限まで使えます）。
 
-## タスク単位の起動ゲート（Issue #16）
+## タスク単位の起動ゲート（Issue #16、#138）
 
-`LAUNCH_TASK_ID` は明示必須です。run名、Pane、worktree、再開に依存しない同じIDを同じ承認済みタスクの全実行で使ってください。別タスクとは重複しないIDにします。`XDG_STATE_HOME` も全worktreeで共通のGit管理外ディレクトリに固定します。policyと予約は `${XDG_STATE_HOME:-$HOME/.local/state}/ai-agent-workflow-lite/launch-gate/<task-id>/state.json` に保存され、ユーザー専用のlockで排他的に更新されます。単位は **予約された起動枠1回**（Herdr の子CLI）です。状態ファイルの `unit` の値は互換のため `reserved child launch slots` のまま変えません。Pane作成の前に枠を予約するため、Pane作成失敗も枠を消費します。
+`LAUNCH_TASK_ID` は明示必須です。run名、Pane、worktree、再開に依存しない同じIDを同じ承認済みタスクの全実行で使ってください。別タスクとは重複しないIDにします。`XDG_STATE_HOME` も全worktreeで共通のGit管理外ディレクトリに固定します。予約は `${XDG_STATE_HOME:-$HOME/.local/state}/ai-agent-workflow-lite/launch-gate/<task-id>/state.json` に保存され、ユーザー専用のlockで排他的に更新されます。単位は **予約された起動枠1回**（Herdr の子CLI）です。状態ファイルの `unit` の値は互換のため `reserved child launch slots` のまま変えません。Pane作成の前に枠を予約するため、Pane作成失敗も枠を消費します。
 
-`approve` は既に得たユーザーの明示承認を `--approval-ref` で**申告して記録する**コマンドです。ツールは会話上の承認を証明しません。初回作成、上限追加、provider/model/経路の追加にはそれぞれ新しい明示承認が必要です。承認履歴は追記され、既存の予約は減りません。`--approval-ref` はタスク内で一意な承認イベントIDとして扱います。同じ参照・同じ内容の再登録はno-opで、上限到達や明示停止も解除しません。同じ参照で内容を変更した再登録は拒否し、別途承認された追加枠には新しい参照を使います。各予約は承認レコードに紐付き、異なるprovider/model向けの枠を流用しません。許可済みの残枠内なら毎回の再承認は不要です。provider/modelは実際の `.agents/config/models.json` の選択値と一致させ、予約経路は共通の `run-agent` を指定します（`run-pair.sh` もこのrunnerを呼びます）。例えば追加承認後は `--additional-launches 2 --paths run-agent` で履歴を追記します。承認済みの組み合わせ以外、policy不在、状態不正、明示停止は起動を拒否します。
+起動の前に承認を記録する手順はありません（Issue #138）。`reserve` は、使える承認が残っていなければ、1回分の自動の許可（参照 `auto-<番号>`）を記録して予約します。自動の許可はタスクごとに `LAUNCH_LIMIT`（既定6）回までです。上限に達したら予約を断り、ほかに使える承認がなければ `stop.reason=limit_reached` を残します。`LAUNCH_LIMIT=0` にすると、自動の許可を使わず、従来どおり記録した承認の範囲だけで起動します。`LAUNCH_LIMIT` を変えるのはユーザーだけです。Rootは上限を上げず、上限を超える起動はユーザーの承認を得て `approve` で記録します。上限の値は保存されず、呼び出しごとに環境変数から読みます。承認だけの規則で記録された `limit_reached` は、自動の許可が残っていれば `reserve` が解除します。明示停止（`stop`）は、最初の起動の前に実行しても記録され、自動の許可より優先します。
+
+上限を超えて起動するときは、ユーザーの明示承認を得てから `approve` で記録します。`approve` は既に得た承認を `--approval-ref` で**申告して記録する**コマンドで、会話上の承認を証明しません。`auto-` で始まる参照は使えません。同じ参照・同じ内容の再登録はno-opで、同じ参照で内容を変えた再登録は拒否します。各予約は承認レコードに紐付き、異なるprovider/model向けの枠を流用しません。予約経路は共通の `run-agent` です（`run-pair.sh` もこのrunnerを呼びます）。評価の試行用の `run-eval` は、起動するものがなくなったので（Issue #134）、新しい承認・予約では受け付けません。この経路を含む古い状態ファイルは読めますが、その承認は使えません。状態不正と明示停止は起動を拒否します。
 
 ```bash
 python3 .agents/scripts/launch-gate.py --task-id "$LAUNCH_TASK_ID" --worktree "$PWD" status
 # ユーザーが停止を明示したとき:
 python3 .agents/scripts/launch-gate.py --task-id "$LAUNCH_TASK_ID" --worktree "$PWD" stop
+# 上限を超える起動をユーザーが承認したとき:
+python3 .agents/scripts/launch-gate.py --task-id "$LAUNCH_TASK_ID" --worktree "$PWD" approve \
+  --approval-ref '<承認記録の参照>' --provider claude --model claude-haiku-5-5 \
+  --additional-launches 1 --paths run-agent
 python3 tests/test-launch-gate.py
 ```
 
-### 起動計画の一括承認（Issue #45）
+各予約は `reserved` から `returned` / `failed` / `interrupted` / `prelaunch_error` に更新されます。強制終了などで `reserved` のままでも消費済みとして数え、自動返却や自動retryはしません。上限到達と明示停止は `stop.reason=limit_reached|explicit_stop` として残し、#15が参照できます。`approve` での追加は上限到達だけを解除し、明示停止を解除しません。この停止状態は新規起動の拒否であり、稼働中の子を停止した証拠ではありません。子の所有者、実効停止能力、停止結果は別途確認してください。`LAUNCH_PATH` による経路の自己申告は受け付けません。使用量と単価は `unknown` のままであり、請求確定額や絶対的な課金上限を保証しません。
 
-複数の provider/model の承認を、ユーザーの `!` 実行2回（表示と記録）でまとめて記録できます。決定事項:
-
-- **計画ファイルの置き場所:** Git作業ツリー外の任意の絶対パス（推奨 `${XDG_STATE_HOME:-$HOME/.local/state}/ai-agent-workflow-lite/launch-plans/<task-id>.json`）。所有者本人・通常ファイル・権限 `0600`・symlink不可・64KiB以下。実際に開いたファイルの実パスで作業ツリー外かを確かめます（Linuxの `/proc/self/fd` を使用）。
-- **コマンド:** `launch-gate.py --task-id "$LAUNCH_TASK_ID" --worktree "$PWD" show-plan --plan <絶対パス>` で表示し、`... approve-plan --plan <絶対パス> --confirm <SHA-256先頭8文字>` で記録します。`--worktree` は既存コマンドと同じく現在のworktreeの絶対パスです。
-- **確認の記録:** 状態ファイルと同じタスクディレクトリの `plan-confirmations.jsonl` に、1行1件のJSON（`plan_sha256`・`confirmed_at`・`source`・`approval_refs`）で追記します。
-
-計画の形式は `{"task_id": "<task-id>", "launches": [{"provider": "...", "model": "...", "count": N, "path": "run-agent"}]}` です。`path` は省くと `run-agent` です。`show-plan` は行ごとの経路を表示します。評価の試行用の `run-eval` は、起動するものがなくなったので（Issue #134）、新しい計画・承認・予約では受け付けません。この経路を含む古い状態ファイルは読めますが、その承認は使えません。同じ内容を別の承認として追加するときは、任意の `label`（英数字・`_`・`-`）を変えます。provider/modelは英数字と `._:/+-` だけを受け付け、端末制御文字で表示を偽装できないようにします。`show-plan` は状態ディレクトリを作らず、何も書かずに、正規化した計画・SHA-256・組ごとの回数と合計を表示します。`approve-plan` は計画ファイルを1回だけ読み、そのバイト列のSHA-256の先頭8文字が `--confirm` と一致した場合だけ記録します。表示後に計画が差し替えられていれば、先頭8文字（32ビット）が偶然一致しない限り記録されません。一致した場合は、1つのlockの中で全組を検証して状態ファイルへ1回だけ書き込み、1組でも失敗すれば何も書きません。承認参照は `<SHA-256先頭16文字>-<組の番号>` なので、同じ計画を再記録しても二重に数えません。確認記録にあるSHA-256の計画は再利用できません（計画ファイル自体は移動・削除しません）。確認記録は状態ファイルより先に開き、開けなければ何も記録しません。状態の保存後・確認記録の追記完了前に異常終了した場合は、同じ計画を再実行します。枠は増えず、確認記録だけが補われます（途中で切れた末尾行は無視します）。1計画の合計は20回までです。状態ファイルの形式と承認レコードの項目は変わりません。
-
-Rootは `approve-plan` を自分で実行しません。Rootが計画を書きます。ユーザーはプロンプト欄で `! ... show-plan ...` を実行し、表示されたモデルと回数を読みます。納得した場合だけ `! ... approve-plan ... --confirm <8文字>` を実行します。`--confirm` は表示を見たことの申告であり、本人の確認を証明しません。これは公開前チェックと同じ**協調的な運用ゲート**です。同じユーザー・同じマシンでAIが同じコマンドや状態ファイルの直接編集で承認を記録することを強制的には防げません。承認の取り消しは今と同じくタスク全体の `stop` だけです。
-
-各予約は `reserved` から `returned` / `failed` / `interrupted` / `prelaunch_error` に更新されます。強制終了などで `reserved` のままでも消費済みとして数え、自動返却や自動retryはしません。上限到達と明示停止は `stop.reason=limit_reached|explicit_stop` として残し、#15が参照できます。追加承認は上限到達だけを解除し、明示停止を解除しません。この停止状態は新規起動の拒否であり、稼働中の子を停止した証拠ではありません。子の所有者、実効停止能力、停止結果は別途確認してください。`LAUNCH_PATH` による経路の自己申告は受け付けません。使用量と単価は `unknown` のままであり、請求確定額や絶対的な課金上限を保証しません。
-
-対象はこの `run-agent.sh` のCodex/Claude起動と、これを使う `run-pair.sh` です。後者では両worktreeで同じ `LAUNCH_TASK_ID` と `XDG_STATE_HOME` を渡し、policyに共通の `run-agent` 経路を許可してください。直接の `codex` / `claude` / `herdr agent start`、他のrunner、Root自身の推論、稼働中エージェントへの追加promptはこのゲートを通りません。policy/stateの手動編集や異なるstate homeの利用も防げないため、Rootが実際の割当とIDを照合します。モデルなしテストは予約動作の確認であり、実機AI起動や請求の検証ではありません。
+対象はこの `run-agent.sh` のCodex/Claude起動と、これを使う `run-pair.sh` です。後者では両worktreeで同じ `LAUNCH_TASK_ID` と `XDG_STATE_HOME` を渡してください。直接の `codex` / `claude` / `herdr agent start`、他のrunner、Root自身の推論、稼働中エージェントへの追加promptはこのゲートを通りません。stateの手動編集や異なるstate homeの利用も防げないため、Rootが実際の割当とIDを照合します。モデルなしテストは予約動作の確認であり、実機AI起動や請求の検証ではありません。
 
 ## 開始・結果回収・受入・片付け
 
@@ -216,28 +207,24 @@ Gitleaksは組み込みルールを明示して使用し、repo/env設定やigno
 
 ## 外部公開前チェック
 
-`publication-check.py` は外部書込み前の協調的な運用ゲートです。Gitleaksが必要です。Rootは自動検査に先立ち、個人情報・顧客/社内情報・内部URL/パス・LLM会話やログの引用などを文脈確認します。`--context-reviewed` はその申告であり、内容の安全性を自動証明しません。
+`publication-check.py` は外部書込み前の協調的な運用ゲートです。Gitleaksが必要です。Rootは自動検査に先立ち、個人情報・顧客/社内情報・内部URL/パス・LLM会話やログの引用などを文脈確認します。自動検査は内容の安全性を証明しません。
 
-例えば、投稿本文をファイルに固定し、対象と実行コマンドを明示します（既に投稿承認がある場合だけ実行）。`prepare` が出力した記録パスを同じ対象の `publish` へ渡します。
+1回のコマンドで、入力を検査し、問題がなければ `--` のあとのコマンドを1回実行します（Issue #138）。例えば、投稿本文をファイルに固定してから次のように実行します（既に投稿承認がある場合だけ）。
 
 ```bash
-python3 .agents/scripts/publication-check.py prepare --policy-root "$PWD" --target owner/repo:pr:19 \
-  --file /tmp/pr-body.md --context-reviewed -- \
-  gh pr edit https://github.com/owner/repo/pull/19 --body-file /tmp/pr-body.md
-python3 .agents/scripts/publication-check.py publish --policy-root "$PWD" --target owner/repo:pr:19 \
-  --file /tmp/pr-body.md --receipt /absolute/path/printed-by-prepare.json -- \
+python3 .agents/scripts/publication-check.py --file /tmp/pr-body.md -- \
   gh pr edit https://github.com/owner/repo/pull/19 --body-file /tmp/pr-body.md
 ```
 
-pushは同様に `--git-range origin/main..HEAD` と送信する正確なrefspecを指定します。全送信commit・途中で削除した内容・commit message・merge固有差分を検査します。整形ログに現れない追加ヘッダー/mergetagもraw commit objectとして検査し、OIDと内容ハッシュを検査記録へ含めます。rangeは両端をcommitへ解決した `base..head` 形式だけを受け付けます。binary patch、NULを含むファイル、UTF-8でない入力は対応外として公開を停止します。画像・アーカイブなどは専用の内容確認手順が必要です。複数ref、tag、添付物などは全対象を明示して確認できる場合に限ります。`--file` は複数指定できます。target文字列はRootが実送信先と一致を確認します。secretをcommand引数に含めず、認証は既存の安全な設定を使ってください。
+pushは `--git-range origin/main..HEAD` を付けて、送信する正確なrefspecを指定します。全送信commit・途中で削除した内容・commit message・merge固有差分を検査します。整形ログに現れない追加ヘッダー/mergetagもraw commit objectとして検査します。rangeは両端をcommitへ解決した `base..head` 形式だけを受け付けます。binary patch、NULを含むファイル、UTF-8でない入力は対応外として公開を停止します。画像・アーカイブなどは専用の内容確認手順が必要です。`--file` は複数指定できます。コマンドの引数も検査の対象です。secretをcommand引数に含めず、認証は既存の安全な設定を使ってください。
 
-未検査・scanner失敗/不在・候補検出・本文/commit範囲/command/cwd/target変更・既使用記録は拒否します。直前に自動再検査し、送信要求の前に記録を使用済みにします。失敗した送信を再試行する場合も新しい検査記録が必要です。記録は `${XDG_STATE_HOME:-$HOME/.local/state}/ai-agent-workflow-lite/publication-check/` に対象ファイルのパスとハッシュ、commit範囲のハッシュ、commandのハッシュ、時刻、文脈確認申告だけを保存します。秘密の候補値・本文・scanner生出力は保存しません。
+scanner失敗/不在・候補検出・検査中の入力の変更は、コマンドを実行せずに止めます（本文の扱いで止めたときはexit 3、ほかはexit 2）。コマンドを実行したときは、その終了コードを返します（2や3もありえるので、止めたかどうかは標準エラーの `publication blocked` で見分けます）。検査記録や状態は保存しません。秘密の候補値・本文・scannerの出力は表示しません。
 
-raw CLIによる迂回、対象の列挙漏れ、確認後に別プロセスが入力を変更する競合、外部サービス側で生成されるログは自動保護しません。対象を固定し、単一Rootで操作し、送信後に実対象を読み戻します。自動検出0件を「秘匿情報なし」の保証にしません。モデルなしの動作検証は `python3 tests/test-publication-check.py` です。
+raw CLIによる迂回、対象の列挙漏れ、検査後に別プロセスが入力を変更する競合、外部サービス側で生成されるログは自動保護しません。対象を固定し、単一Rootで操作し、送信後に実対象を読み戻します。自動検出0件を「秘匿情報なし」の保証にしません。モデルなしの動作検証は `python3 tests/test-publication-check.py` です。
 
 #### Issue・PR の本文とコメント（Issue #106、#136）
 
-`prepare` は、公開するコマンドの引数から本文のファイルを読み取り、そのファイルが gitleaks で検査した `--file` の入力に含まれることを確かめます。本文の判定は `.agents/scripts/pubtext.py` にまとめ、`prepare`・`publish` と Claude Code の PreToolUse hook（`.agents/scripts/publish-route-hook.py`）が同じものを使います。検査記録には本文のハッシュを残し、`publish` でも照合します。textlint は実行しません（Issue #136）。文章の確認は `ai-writing-lint` の Skill で任意に行います。
+`publication-check.py` は、公開するコマンドの引数から本文のファイルを読み取り、そのファイルが gitleaks で検査した `--file` の入力に含まれることを確かめます。本文の判定は `.agents/scripts/pubtext.py` にまとめ、`publication-check.py` と Claude Code の PreToolUse hook（`.agents/scripts/publish-route-hook.py`）が同じものを使います。textlint は実行しません（Issue #136）。文章の確認は `ai-writing-lint` の Skill で任意に行います。
 
 - 対象: `gh issue|pr create|new|edit|comment` と `pr review` の `--body-file`／`-F`、`close`・`reopen` の `--comment`、`gh api` の `-F <名前>=@<file>`（名前が `body` で終わるか `[body]` を含むもの）。本文のファイルは `--file` に含めます。
 - 止めるもの（exit 3）: 引数に直接書いた本文（`-b`、`-f body=`）、標準入力、`--editor`・`--web`・`--template`・`--fill` の類・`--recover`、`gh api --input`、ファイルから読む GraphQL と `resolveReviewThread` 以外の mutation、先頭が `gh` でないコマンド（`env gh`、`bash -c 'gh …'`）。
@@ -254,13 +241,11 @@ raw CLIによる迂回、対象の列挙漏れ、確認後に別プロセスが�
 
 ユーザーと合意した今回の到達点は、repo管理・AGENTS.mdの禁止ルール・hookによる誤操作防止です。同じ主体による意図的な無効化、未導入clone、raw API投稿などを技術的に排除する保証はありません。この残存リスクを受容した範囲で受入を判断し、Root全面隔離や迂回不能を達成したとは扱いません。post-push CIを公開前防止の代わりにしません。
 
-`.agents/config/publication-policy.json` は保護対象を列挙します。保護対象を変更したcommitも、ローカルの承認なしにcommit・push・PR作成できます。人の確認はPRのmergeに一本化しています（Issue #85）。一覧は次の2か所で使います。
+`.agents/config/publication-policy.json` は保護対象を列挙します。保護対象を変更したcommitも、ローカルの承認なしにcommit・push・PR作成できます。人の確認はPRのmergeに一本化しています（Issue #85）。
 
-- CIの `protected-changes` jobが、pull_requestで保護対象に当たる変更ファイルの一覧をjob summaryへ表示します（`.agents/scripts/protected-changes.py`）。一覧はbase commitとPR側の `publication-policy.json` の和集合で、script はbase commitの版を実行するので、PRが一覧やscriptを書き換えても通知は消えません。ただしpull_requestではworkflow定義自体はPR側のものが使われ、`.github/workflows` は保護対象に含まれないため、PRがworkflowを書き換えた場合の表示は信頼できません。該当があってもCIは失敗しません。
-- 公開前チェックが、prepareからpublishの間に保護対象が変わったら送信を止めます。
+CIの `protected-changes` jobが、pull_requestで保護対象に当たる変更ファイルの一覧をjob summaryへ表示します（`.agents/scripts/protected-changes.py`）。一覧はbase commitとPR側の `publication-policy.json` の和集合で、script はbase commitの版を実行するので、PRが一覧やscriptを書き換えても通知は消えません。ただしpull_requestではworkflow定義自体はPR側のものが使われ、`.github/workflows` は保護対象に含まれないため、PRがworkflowを書き換えた場合の表示は信頼できません。該当があってもCIは失敗しません。公開前チェックは保護対象の変更を照合しません（Issue #138）。
 
 mainのrulesetはPR必須・必要承認数0です。AIが `gh pr merge` を実行しないことはAGENTS.mdの協調的な運用ルールで、技術的には強制されません。repoはpublicなので、ルールを弱めたcommitもfeature branchへのpush時点で公開されます。mainに入るのを止めるのは人のmergeだけです。秘密情報は従来どおりGitleaksが止めます。AIが作業中に保護対象を書き換えてその場で従うことや、導入済みの `.git/hooks/pre-push` を直接書き換えることは、以前のguardでも防げていませんでした。
 
 Claude Codeのproject hook（`matcher: "Agent"` の委譲手段hook）は、workspaceを信頼したうえで `/hooks` で定義が読み込まれていることを確認して初めて有効と扱います。設定ファイルの配置だけでは有効と報告しません。`disableAllHooks` などのユーザー設定で無効化できる点はAGENTS.mdの受容済みリスクです。エラー/timeoutがCLI側でfail-openになる可能性もあり、native pre-pushの拒否確認と各CLI実機の拒否確認は分けます。グローバル設定は変更しません。[Codex hook仕様](https://learn.chatgpt.com/docs/hooks)
 
-公開receiptはpolicy root・common directory・現在の保護対象snapshotを固定します。snapshotが変わったら文脈確認とprepareからやり直します。Wiki公開のpolicy rootは作業を管理する本体を指定します。
