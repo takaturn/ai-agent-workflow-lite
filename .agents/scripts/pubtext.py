@@ -1,7 +1,7 @@
 """Which gh commands publish body text, and where that text comes from (Issue #106).
 
 The table is derived from `gh <cmd> --help` (gh 2.x, 2026-11-29). Both
-publication-check.py prepare/publish (D1/D3) and publish-route-hook.py (D4/D9)
+publication-check.py (D1/D3) and publish-route-hook.py (D4/D9)
 use this module, so the two cannot disagree about what carries a body.
 """
 import re

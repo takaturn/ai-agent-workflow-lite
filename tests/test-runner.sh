@@ -2,6 +2,8 @@
 set -euo pipefail
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 command -v jq >/dev/null || { echo 'jq required' >&2; exit 2; }
+# Keep the approval-only launch-gate behaviour here; automatic launches are tested in test-launch-gate.py (Issue #138).
+export LAUNCH_LIMIT=0
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/work" "$tmp/state"
@@ -149,6 +151,13 @@ grep -q 'launch reservation denied' "$tmp/no-policy-error"
 if grep -Eq '^(pane split|agent start)$' "$tmp/no-policy-actions"; then
   echo 'FAIL: missing policy launched a child' >&2; exit 1
 fi
+# Issue #138: with the default limit, a launch needs no recorded approval and leaves an auto-1 approval.
+(cd "$tmp/work" && XDG_STATE_HOME="$tmp/auto-policy" env -u LAUNCH_LIMIT \
+  bash "$base/.agents/scripts/run-agent.sh" implement codex light "$tmp/task.txt" >/dev/null 2>"$tmp/auto-error") \
+  || { echo 'FAIL: automatic launch refused' >&2; cat "$tmp/auto-error" >&2; exit 1; }
+jq -e '[.approvals[].reference]==["auto-1"] and (.reservations|length==1) and .reservations[0].status=="returned"' \
+  "$tmp/auto-policy/ai-agent-workflow-lite/launch-gate/$LAUNCH_TASK_ID/state.json" >/dev/null \
+  || { echo 'FAIL: automatic launch ledger' >&2; exit 1; }
 (cd "$tmp/work" && TEST_ACTIONS="$tmp/actions" bash "$base/.agents/scripts/run-agent.sh" implement codex light "$tmp/task.txt" >"$tmp/output" 2>"$tmp/error")
 grep -q '^result: done' "$tmp/output"
 summary="$(find "$tmp/state" -name summary.json -type f | head -n1)"

@@ -23,7 +23,7 @@ HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 GH_WORD = re.compile(r'(^|[\s;&|(`])gh\s')
 GH_WRITE = re.compile(r'\bgh\b.*\b(issue|pr)\s+(create|new|edit|comment|close|reopen|review)\b|\bgh\s+api\b', re.DOTALL)
 SHELL_VALUE_OPTS = {'-o', '-O', '+o', '+O', '--rcfile', '--init-file'}
-REASON = 'gh writes that carry body text must run through publication-check.py prepare/publish'
+REASON = 'gh writes that carry body text must run through publication-check.py'
 ORDER = {None: 0, 'ask': 1, 'deny': 2}
 
 

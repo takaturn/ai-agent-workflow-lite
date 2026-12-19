@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Cooperative publication gate. Raw CLI calls bypass this wrapper."""
+"""Cooperative publication gate: scan the inputs, then run the command once (Issue #138).
+
+Raw CLI calls bypass this wrapper.
+"""
 import argparse
 import hashlib
 import json
@@ -7,7 +10,6 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -93,26 +95,7 @@ def snapshot(args):
     if not command or not payloads:
         raise ValueError('explicit command and publication inputs required')
     payloads.append(json.dumps(command, ensure_ascii=False).encode())
-    return {'files': files, 'git': revision, 'command_sha256': digest(payloads[-1]),
-            'cwd': str(Path.cwd().resolve()), 'target': args.target}, payloads, command
-
-
-def state_dir():
-    root = Path(os.environ.get('XDG_STATE_HOME', str(Path.home()/'.local/state')))
-    if not root.is_absolute():
-        raise ValueError('absolute state home required')
-    root = root.resolve()
-    # Receipts must not be published with any enclosing Git worktree.
-    ancestor = root
-    while not ancestor.exists():
-        ancestor = ancestor.parent
-    probe = subprocess.run(['git', '-C', str(ancestor), 'rev-parse', '--show-toplevel'],
-                           capture_output=True, check=False)
-    if probe.returncode == 0:
-        raise ValueError('state home must be outside Git worktrees')
-    dest = root/'ai-agent-workflow-lite'/'publication-check'
-    dest.mkdir(parents=True, exist_ok=True, mode=0o700)
-    return dest.resolve()
+    return {'files': files, 'git': revision, 'command_sha256': digest(payloads[-1])}, payloads, command
 
 
 def scan(payloads):
@@ -130,70 +113,15 @@ def scan(payloads):
                 raise ValueError('secret scan detected a candidate or failed; publication blocked')
 
 
-POLICY = '.agents/config/publication-policy.json'
-
-
-def protected_snapshot(root):
-    """Digest of every protected file in the policy root's working tree."""
-    value = json.loads((root/POLICY).read_bytes())
-    if not isinstance(value, dict):
-        raise ValueError('invalid protected path policy')  # noqa: TRY004 -- a malformed policy is rejected as a value, like the checks below
-    paths = value.get('protected_paths')
-    if value.get('version') != 1 or not isinstance(paths, list) or not paths:
-        raise ValueError('invalid protected path policy')
-    entries = {}
-    for name in paths:
-        if (not isinstance(name, str) or not name or Path(name).is_absolute() or
-                any(part in ('', '.', '..') for part in name.split('/'))):
-            raise ValueError('invalid protected path')
-        candidate = root/name
-        if any(parent.is_symlink() for parent in (candidate, *candidate.parents)):
-            raise ValueError('protected symlink')
-        for path in (sorted(candidate.rglob('*')) if candidate.is_dir() else [candidate]):
-            if path.is_symlink():
-                raise ValueError('protected symlink')
-            if not path.exists() or path.is_dir():
-                continue
-            if not path.is_file():
-                raise ValueError('unsupported protected entry')
-            # Python bytecode caches are never published; they must not block (#30).
-            if path.suffix == '.pyc' and path.parent.name == '__pycache__':
-                continue
-            mode = '100755' if path.stat().st_mode & 0o111 else '100644'
-            entries[str(path.relative_to(root))] = [mode, digest(path.read_bytes())]
-    return digest(json.dumps(entries, sort_keys=True, separators=(',', ':')).encode())
-
-
-def check_policy(root):
-    root = Path(root)
-    if not root.is_absolute() or root.resolve() != root:
-        raise ValueError('canonical policy root required')
-    top = Path(subprocess.check_output(['git', '-C', str(root), 'rev-parse', '--show-toplevel'],
-        stderr=subprocess.PIPE, timeout=10).decode().strip()).resolve()
-    if top != root:
-        raise ValueError('policy root must be a worktree root')
-    common = Path(subprocess.check_output(['git', '-C', str(root), 'rev-parse',
-        '--path-format=absolute', '--git-common-dir'], stderr=subprocess.PIPE,
-        timeout=10).decode().strip())
-    return {'root': str(root), 'common': str(common), 'snapshot': protected_snapshot(root)}
-
-
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog='publish takes the same --target, --file and command as prepare, plus --receipt with the\n'
-               'receipt path printed by prepare. The publication command follows --, for example:\n'
-               '  python3 .agents/scripts/publication-check.py prepare --policy-root "$PWD" \\\n'
-               '    --target owner/repo:pr:new --file body.md --context-reviewed -- \\\n'
-               '    gh pr create --title <title> --body-file body.md')
-    parser.add_argument('mode', choices=('prepare', 'publish'))
-    parser.add_argument('--policy-root', required=True)
-    parser.add_argument('--target', required=True, help='exact remote/repository/object')
+        epilog='The publication command follows --. Pass every body file with --file, for example:\n'
+               '  python3 .agents/scripts/publication-check.py --file body.md -- \\\n'
+               '    gh pr create --title <title> --body-file body.md\n'
+               'For a push, pass --git-range <remote-base>..HEAD.')
     parser.add_argument('--file', action='append', default=[])
     parser.add_argument('--git-range', help='all outgoing commits, e.g. origin/main..HEAD')
-    parser.add_argument('--context-reviewed', action='store_true',
-                        help='Root attests contextual review of all inputs and command')
-    parser.add_argument('--receipt')
     # Separate command explicitly, so gate options cannot be confused with CLI args.
     argv = sys.argv[1:]
     # Help only before --: after it, -h/--help belong to the publication command.
@@ -207,52 +135,13 @@ def main():
     args = parser.parse_args(argv[:split])
     args.command = argv[split+1:]
     try:
-        policy = check_policy(args.policy_root)
         identity, payloads, command = snapshot(args)
-        identity['policy'] = policy
-        directory = state_dir()
-        if args.mode == 'prepare':
-            if not args.context_reviewed:
-                raise ValueError('contextual review attestation required')
-            scan(payloads)
-            inputs = {f['path']: data for f, data in zip(identity['files'], payloads)}
-            body = body_record(command, inputs)
-            record = {'version': 1, 'identity': identity, 'context_reviewed': True,
-                      'scan': 'gitleaks built-in rules passed', 'body': body,
-                      'at': datetime.now(timezone.utc).isoformat()}
-            fd, path = tempfile.mkstemp(prefix='receipt-', suffix='.json', dir=directory)
-            with os.fdopen(fd, 'w') as stream:
-                json.dump(record, stream, sort_keys=True)
-            print(path)
-        else:
-            if not args.receipt:
-                raise ValueError('receipt required')
-            receipt = Path(args.receipt)
-            if receipt.is_symlink() or receipt.resolve().parent != directory:
-                raise ValueError('untrusted receipt location')
-            with receipt.open('r+') as stream:
-                import fcntl
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                record = json.load(stream)
-                if (record.get('version') != 1 or record.get('identity') != identity or
-                        record.get('context_reviewed') is not True or
-                        record.get('scan') != 'gitleaks built-in rules passed' or
-                        record.get('attempted') or
-                        record.get('body') != body_record(command,
-                            {f['path']: data for f, data in zip(identity['files'], payloads)})):
-                    raise ValueError('missing, changed or consumed verification; publication blocked')
-                # Repeat automated scan immediately before the attempt. Persist
-                # consumption first: failures never silently authorize retries.
-                scan(payloads)
-                record['attempted'] = True
-                stream.seek(0)
-                json.dump(record, stream, sort_keys=True)
-                stream.truncate()
-                stream.flush()
-                os.fsync(stream.fileno())
-                if check_policy(args.policy_root) != policy:
-                    raise ValueError('policy changed before dispatch')
-                return subprocess.run(command, check=False).returncode
+        scan(payloads)
+        body_record(command, {f['path']: data for f, data in zip(identity['files'], payloads)})
+        # Inputs changed during the scan are not what was scanned: stop instead of sending.
+        if snapshot(args)[0] != identity:
+            raise ValueError('inputs changed during the scan')
+        return subprocess.run(command, check=False).returncode
     except Blocked as error:
         # Fixed text only, never body text.
         print('publication-check: ' + str(error) + '; publication blocked', file=sys.stderr)
@@ -261,7 +150,6 @@ def main():
         # Exceptions may contain secret command arguments or scanner output.
         print('publication-check: verification failed; publication blocked', file=sys.stderr)
         return 2
-    return 0
 
 
 if __name__ == '__main__':
