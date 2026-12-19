@@ -14,9 +14,11 @@ from pathlib import Path
 from uuid import uuid4
 
 # Stored in every state header and checked on read, so the text stays fixed;
-# a slot covers Herdr children (run-agent); run-eval is kept for old states and has no runner.
+# a slot covers Herdr children (run-agent). run-eval has had no runner since Issue #134:
+# old states that name it still load, but new plans, approvals and reservations refuse it.
 UNIT = "reserved child launch slots"
 PATHS = ("run-agent", "run-eval")
+NEW_PATHS = ("run-agent",)
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
 PLAN_LIMIT = 20
 PLAN_MAX_BYTES = 65536
@@ -196,7 +198,7 @@ def read_plan(path, worktree, task_id):
     for item in launches:
         if not isinstance(item, dict) or not {"provider", "model", "count"} <= set(item) <= {"provider", "model", "count", "path"}:
             fail("plan launch must contain provider, model, count and optionally path")
-        if item.setdefault("path", "run-agent") not in PATHS:
+        if item.setdefault("path", "run-agent") not in NEW_PATHS:
             fail("invalid plan path")
         if not all(isinstance(item[k], str) and NAME.fullmatch(item[k]) for k in ("provider", "model")):
             fail("invalid plan provider/model")
@@ -399,7 +401,7 @@ def main():
     approve.add_argument("--provider", required=True)
     approve.add_argument("--model", required=True)
     approve.add_argument("--additional-launches", type=int, required=True)
-    approve.add_argument("--paths", nargs="+", choices=PATHS, required=True)
+    approve.add_argument("--paths", nargs="+", choices=NEW_PATHS, required=True)
     show = sub.add_parser("show-plan", help="display a launch plan and its sha256 without recording")
     show.add_argument("--plan", required=True, help="absolute path to a 0600 plan JSON outside the worktree")
     plan = sub.add_parser("approve-plan", help="record all pairs of a plan shown by show-plan, at once")
@@ -408,7 +410,7 @@ def main():
     reserve = sub.add_parser("reserve")
     reserve.add_argument("--provider", required=True)
     reserve.add_argument("--model", required=True)
-    reserve.add_argument("--path", choices=PATHS, required=True)
+    reserve.add_argument("--path", choices=NEW_PATHS, required=True)
     reserve.add_argument("--run-id", required=True)
     finish = sub.add_parser("finish")
     finish.add_argument("--reservation-id", required=True)
