@@ -207,15 +207,19 @@ class LaunchGateTest(unittest.TestCase):
         # An interrupted append (no trailing newline) does not block completing the record.
         log.write_text(log.read_text() + '{"plan_sha256": "trunc')
         self.assertIn("already used", self.approve_plan("plan", plan, answer=digest[:8])[1])
-        # Same pairs under a new label are a distinct plan and add allowance;
-        # a line may name the run-eval path, which show-plan displays.
+        # Same pairs under a new label are a distinct plan and add allowance.
+        # run-eval has had no runner since Issue #134, so a plan line naming it is refused.
         plan2 = Path(self.tmp.name) / "plans/plan2.json"
+        refused = json.dumps({"task_id": "plan", "label": "second", "launches": [
+            {"provider": "fixture-provider", "model": "fixture-model", "count": 1, "path": "run-eval"}]}).encode()
+        plan2.write_bytes(refused)
+        plan2.chmod(0o600)
+        self.assertIn("invalid plan path", self.approve_plan("plan", plan2).stderr)
         raw2 = json.dumps({"task_id": "plan", "label": "second", "launches": [
             {"provider": "fixture-provider", "model": "fixture-model", "count": 1},
-            {"provider": "fixture-provider", "model": "fixture-model", "count": 1, "path": "run-eval"}]}).encode()
+            {"provider": "fixture-provider", "model": "second-model", "count": 1, "path": "run-agent"}]}).encode()
         plan2.write_bytes(raw2)
-        plan2.chmod(0o600)
-        self.assertIn("fixture-model: 1 launches (path run-eval)", self.approve_plan("plan", plan2).stdout)
+        self.assertIn("fixture-model: 1 launches (path run-agent)", self.approve_plan("plan", plan2).stdout)
         self.assertEqual(self.approve_plan("plan", plan2, answer=hashlib.sha256(raw2).hexdigest()[:8])[0], 0)
         # Recording plan2 dropped the truncated tail, so later plan operations still parse the log.
         self.assertNotIn("trunc", log.read_text())
@@ -227,15 +231,30 @@ class LaunchGateTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         approvals = self.status("plan")["approvals"]
         self.assertEqual(len(approvals), 4)
-        self.assertEqual(approvals[-1]["paths"], ["run-eval"])
+        self.assertEqual(approvals[-1]["paths"], ["run-agent"])
         self.reserve("plan", "one")
         self.reserve("plan", "two")
         self.reserve("plan", "three")
-        # The run-eval approval cannot be spent on a run-agent launch, nor twice.
         self.reserve("plan", "four", ok=False)
-        self.reserve("plan", "eval-one", path="run-eval")
-        self.reserve("plan", "eval-two", path="run-eval", ok=False)
         self.reserve("plan", "second", model="second-model")
+        self.reserve("plan", "second-again", model="second-model")
+        # The removed path is refused for new reservations.
+        self.reserve("plan", "eval-one", path="run-eval", ok=False)
+
+    def test_old_state_with_run_eval_still_loads(self):
+        # Issue #134: an approval recorded before run-eval was removed keeps the state readable,
+        # but it cannot be spent, and nothing new can name the path.
+        self.approve("legacy", 1)
+        state = Path(self.tmp.name) / "ai-agent-workflow-lite/launch-gate/legacy/state.json"
+        data = json.loads(state.read_text())
+        data["approvals"][0]["paths"] = ["run-eval"]
+        state.write_text(json.dumps(data))
+        self.assertEqual(self.status("legacy")["approvals"][0]["paths"], ["run-eval"])
+        self.reserve("legacy", "one", ok=False)
+        self.reserve("legacy", "eval", path="run-eval", ok=False)
+        self.call("legacy", "approve", "--approval-ref", "eval-approval", "--provider", "fixture-provider",
+                  "--model", "fixture-model", "--additional-launches", "1", "--paths", "run-eval", ok=False)
+        self.assertEqual(len(self.status("legacy")["approvals"]), 1)
 
     def test_plan_partial_conflict_and_limit_write_nothing(self):
         plan, digest = self.write_plan("atomic", [("fixture-model", 1), ("second-model", 1)])
