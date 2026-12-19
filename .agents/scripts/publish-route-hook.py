@@ -325,7 +325,7 @@ def main():
             'hookEventName': 'PreToolUse', 'permissionDecision': result,
             'permissionDecisionReason': REASON + ('. Command form not recognised; confirm it.'
                                                   if result == 'ask' else
-                                                  '. See ai-writing-lint and github-issue-creation.')}}))
+                                                  '. See github-issue-creation.')}}))
 
 
 if __name__ == '__main__':

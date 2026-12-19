@@ -30,10 +30,10 @@ RootとしてCodexとClaude Codeの両方を使う。各CLIのユーザー設定
    - `kind`: `root|child_launch|publish|read_back`
    - `state`: `done|ready|permission|external`
    - 確認済みのものだけを `done` にする。
-   - 追跡するタスクがないsessionは、`out_of_scope` に理由を書き、`work` を `[]` にする（`plan` は `null`。version 1 の形式も受け付ける）。`work` が空で `out_of_scope` もない雛形は宣言として受け付けない。
+   - 作業一覧は任意で、書かないsessionはStopで止めずに終える（Issue #136）。追跡するタスクがないことを書き残すときは、`out_of_scope` に理由を書き、`work` を `[]` にする（`plan` は `null`。version 1 の形式も受け付ける）。`work` が空で `out_of_scope` もない雛形は宣言として受け付けない。
    - `stop` には、ユーザーの明示停止（`explicit_stop`）か予算停止（`task_budget`）のときだけ値を入れる。
    - `task_id` は `LAUNCH_TASK_ID` と同じ値で、起動ゲートの明示停止と起動上限を参照するために使う。
-   - **plan（version 2、Issue #63）**: `work` が空でない宣言は version 2 で、`plan` を必須にし、`out_of_scope` との併用は認めない。version 1 で `work` が空でない宣言は不正。
+   - **plan（version 2、Issue #63）**: `work` が空でない宣言は version 2 で、`out_of_scope` との併用は認めない。`plan` は任意で、書かないときは `null` にする（Issue #136）。書いたときは下の規則で検査する。version 1 で `work` が空でない宣言は不正。
      - `plan` のキーは `deliverables`・`decision`・`reason` だけ、各成果物は `id`・`source`・`worker` だけ。
      - `deliverables` は1〜50件。`id` は重複しない識別子（英数字と `_.:-`、128文字以内）。`source` は Issue 本文のどの成果物の項目かを書く空でない文字列。`reason` も空でない文字列。
      - `decision` が `serial` なら全件の `worker` は `null`。`parallel` なら全件に `worker` があり、ちょうど2種類で、各 `worker` は `work` の `child_launch` の項目の `id` と一致する。
@@ -45,7 +45,7 @@ RootとしてCodexとClaude Codeの両方を使う。各CLIのユーザー設定
    - 受入・cleanup済みで、`acceptance_note`（失敗なら `failure_resolution`）があるものは完了として扱う。
    - 読めないsummaryは所有者が分からないので無視する。
 5. **Stop**: 次の順に判定する。
-   1. 作業一覧がない、または不正なら、sessionごとに1回だけblockして宣言や修正を求める。それでも宣言がなければ `work_not_declared` で停止する。未宣言を完了とは扱わない。
+   1. 作業一覧がなければ、何もせずに終える（Issue #136）。作業一覧が不正なら、sessionごとに1回だけblockして修正を求める。
    2. 停止の宣言（work.jsonの `stop`、起動ゲートの `explicit_stop`）を最優先する。
    3. 実行可能な作業があれば `decision: block` で継続させる。継続promptには作業IDと次の操作だけを入れ、ユーザーの文やsummaryの文面は含めない。
    4. 作業の増加と plan の変化を比べる（#68）。宣言と作業の項目の検査が通ったあと、毎回のStopで作業のidの一覧とplanの要約（正規化したJSONのSHA-256）を `plan-snapshot.json` に保存する。前回の保存があり、前回にないidが増え、planの要約が同じなら、実行可能な作業として次の作業の先頭に `{"action": "replan", "work_ids": [増えたid]}` を置き、一度だけblockする。Rootは成果物を挙げ直し、並列／逐次を判断し直してplanを書き直す。保存は検出の前に行うので、同じ増加では二度blockしない。初回のStop、作業が減っただけ、planが変わった、`plan` が `null` のときは検出しない。停止の宣言、期限、回数の上限、前回の停止は、これより優先する。`plan-snapshot.json` が読めない・形が違うときは前回の保存がないものとして上書きし、保存に失敗したら `root_exit_check_error` で止める。
@@ -95,7 +95,7 @@ python3 -B .agents/scripts/root-exit-check.py --declaration PATH/work.json --par
 普段の起動経路（Herdrのpane、ユーザー設定のhook）で確認した。
 
 - **Claude Code 2.1.316がRoot：**
-  - 作業一覧がないときにStopが1回だけblockした。
+  - 作業一覧がないときにStopが1回だけblockした（当時の動き。Issue #136 で止めないように変えた）。
   - 宣言した作業を残して終了しようとすると継続させた。
   - 子run（Codex light）が実行中のときは `collect_result`、回収後は `verify_and_accept` を挙げた。
   - `finish-agent.sh` で受入とcleanupをした後は、その子runを残作業から外した。

@@ -43,14 +43,14 @@ def target(event):
 
 
 def guide(path, session):
-    return (f"Root exit gate: this session ({session}) is checked before it ends. Before implementing or "
-            f"delegating, write {path} as JSON: "
+    return (f"Root exit gate: this session ({session}) is checked before it ends only if you declare work. "
+            f"Declaring is optional (Issue #136); to track work, write {path} as JSON: "
             '{"version":2,"task_id":<LAUNCH_TASK_ID or null>,"stop":null,"out_of_scope":null,'
             f'"work":[{{"id":"...","kind":"{KINDS}","state":"{STATES}"}}],'
             '"plan":{"deliverables":[{"id":"d1","source":"<Issue body deliverable item>","worker":null}],'
             '"decision":"serial|parallel","reason":"..."}}. '
             "List every required item (implementation, tests, Wiki/Issue/PR updates and their read-back); "
-            "mark done only after verifying it. Before implementing or delegating, write one deliverable "
+            "mark done only after verifying it. \"plan\" is optional (null); when given, list one deliverable "
             "per deliverable item of the Issue body (not one per Issue). For serial, every worker is null; "
             "for parallel, exactly two workers, each the id of a child_launch work item. "
             "When work is added later, re-list the deliverables and re-decide serial/parallel in plan; "
@@ -128,8 +128,12 @@ def replan(result, decl, path):
 
 def stop(event, session, pane, root):
     directory = root / "root-exit" / session
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     work = directory / "work.json"
+    # Declaring work is optional (Issue #136): a session that never declared work
+    # ends without touching the lock or the continuation state.
+    if not work.exists() and not (directory / "plan-snapshot.json").exists():
+        return {}
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     state_path = directory / "continuation.json"
     began = mark_began(directory)
     with open(directory / ".lock", "a+") as lock:
@@ -149,6 +153,8 @@ def stop(event, session, pane, root):
             # continuations of the same turn keep counting against it.
             state = {**checker.new_state(now), "asked": state.get("asked") is True}
         if not work.exists():
+            # Work was declared earlier in this session and the file is gone: ask once
+            # to declare again, then stop without reporting completion.
             if state["asked"] or state["stopped"]:
                 output = {"continue": False, "stopReason": "work_not_declared"}
                 state["stopped"] = True

@@ -1,7 +1,7 @@
 {
   "name": "ai-agent-workflow-lite-textlint",
   "private": true,
-  "description": "Pinned textlint for ai-writing-lint and publication-check (Issue #105)",
+  "description": "Pinned textlint for the optional ai-writing-lint skill (Issue #105, #136)",
   "dependencies": {
     "@textlint-ja/textlint-rule-preset-ai-writing": "1.7.0",
     "textlint": "15.8.0",

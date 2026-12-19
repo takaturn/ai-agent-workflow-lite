@@ -115,7 +115,7 @@ close要求前に `close_attempted=true` を保存します。要求後も子が
 
 ## Root終了前の検査（Issue #15、実機受入前）
 
-CodexとClaude Codeのユーザー設定に `.agents/scripts/root-exit-dispatch.py` をSessionStart/Stop hookとして1回登録すると、Herdr上のこのrepositoryのRootを自動で判定し、Rootが書いた必要作業一覧（`work.json`）と、そのpaneから起動した子runのsummaryを終了前に照合します。残作業があれば上限付きで継続させ、明示停止・予算停止・権限待ちでは停止します。導入手順、作業一覧の書式、守らない範囲は [Root終了ゲート](.agents/docs/root-exit-gate.md) を参照してください。fixtureテストはhook有効化や実機受入の証拠ではありません。
+CodexとClaude Codeのユーザー設定に `.agents/scripts/root-exit-dispatch.py` をSessionStart/Stop hookとして1回登録すると、Herdr上のこのrepositoryのRootを自動で判定し、Rootが書いた必要作業一覧（`work.json`）と、そのpaneから起動した子runのsummaryを終了前に照合します。作業一覧は任意で、書かなければ止めません（Issue #136）。残作業があれば上限付きで継続させ、明示停止・予算停止・権限待ちでは停止します。導入手順、作業一覧の書式、守らない範囲は [Root終了ゲート](.agents/docs/root-exit-gate.md) を参照してください。fixtureテストはhook有効化や実機受入の証拠ではありません。
 
 ## Worker の branch / worktree 分離（Issue #4）
 
@@ -235,29 +235,20 @@ pushは同様に `--git-range origin/main..HEAD` と送信する正確なrefspec
 
 raw CLIによる迂回、対象の列挙漏れ、確認後に別プロセスが入力を変更する競合、外部サービス側で生成されるログは自動保護しません。対象を固定し、単一Rootで操作し、送信後に実対象を読み戻します。自動検出0件を「秘匿情報なし」の保証にしません。モデルなしの動作検証は `python3 tests/test-publication-check.py` です。
 
-#### Issue・PR の本文とコメントの textlint（Issue #106）
+#### Issue・PR の本文とコメント（Issue #106、#136）
 
-`prepare` は、公開するコマンドの引数から本文のファイルを読み取り、gitleaks の検査のあとに textlint を実行します。本文の判定は `.agents/scripts/pubtext.py` にまとめ、`prepare`・`publish` と Claude Code の PreToolUse hook（`.agents/scripts/publish-route-hook.py`）が同じものを使います。
+`prepare` は、公開するコマンドの引数から本文のファイルを読み取り、そのファイルが gitleaks で検査した `--file` の入力に含まれることを確かめます。本文の判定は `.agents/scripts/pubtext.py` にまとめ、`prepare`・`publish` と Claude Code の PreToolUse hook（`.agents/scripts/publish-route-hook.py`）が同じものを使います。検査記録には本文のハッシュを残し、`publish` でも照合します。textlint は実行しません（Issue #136）。文章の確認は `ai-writing-lint` の Skill で任意に行います。
 
 - 対象: `gh issue|pr create|new|edit|comment` と `pr review` の `--body-file`／`-F`、`close`・`reopen` の `--comment`、`gh api` の `-F <名前>=@<file>`（名前が `body` で終わるか `[body]` を含むもの）。本文のファイルは `--file` に含めます。
 - 止めるもの（exit 3）: 引数に直接書いた本文（`-b`、`-f body=`）、標準入力、`--editor`・`--web`・`--template`・`--fill` の類・`--recover`、`gh api --input`、ファイルから読む GraphQL と `resolveReviewThread` 以外の mutation、先頭が `gh` でないコマンド（`env gh`、`bash -c 'gh …'`）。
-- 指摘（`ai-tech-writing-guideline` と英語だけの行を除く）があれば、「行:ルール名」の一覧と8桁の値を出して止めます。直して `prepare` をやり直すか、残す指摘を判断したうえで `--lint-reviewed <値>` を付けます。指摘が0件になることは求めません。
-- textlint は `.agents/tools/textlint` の `package.json` と `package-lock.json` から `npm ci --ignore-scripts` で入れます。入れるのは `prepare` 1回につき1度で、すべての本文の検査に使います。
-- 次の場合は `install-failed` です: `npm ci` の失敗や時間切れ（100秒）、textlint の起動の失敗や時間切れ（本文ごとに100秒）、結果が出ないとき。結果が読めないときは `textlint-error` です。同じ本文でその失敗を10分以内に見たあとだけ、`--lint-skip <区分>` で公開できます。
-- `--lint-base <旧本文>` を付けると、旧本文と同じ行（チェックボックスの状態は無視）の指摘を扱わず、その件数を記録します。
-- 検査記録には区分・件数・値・本文のハッシュを残し、`publish` でも本文と照合します。本文と textlint の出力は、表示せず保存しません。`npm ci` と textlint には `GH_TOKEN` などを渡さず、`PATH`・`HOME`・ロケール・`TMPDIR`・`npm_config_*`・プロキシと証明書の変数だけを渡します。
 
 限界:
 
 - 協調的な仕組みで、意図的な迂回は防ぎません。
-- Codex では hook が効きません。Codex のサンドボックスでネットワークが閉じていれば、毎回 `install-failed` になります。
-- `--lint-reviewed` の値は、止まったときの出力を写せば付けられます。指摘を読んで判断したかまでは確かめません。
+- Codex では hook が効きません。
 - hook はシェルのすべての書き方を読み解けません。読み解けない形のうち `xargs`・`eval` などと hook 自体の異常は確認画面にします。
 - GitHub の MCP ツールなど、Bash 以外から書き込む経路は対象外です。
 - `gh pr merge` の本文（merge commit の message）、`gh release`・`gh gist`・`gh discussion` は対象外です。
-- `npm ci` と textlint には小文字の `npm_config_*` だけを渡します。大文字の `NPM_CONFIG_*` でレジストリや証明書を設定している環境や、`.npmrc` がトークンの環境変数を参照する構成では、`install-failed` になります。
-- `prepare` は最長で、gitleaks（入力ごとに35秒）、`npm ci`（100秒）、textlint（本文ごとに100秒）を足した時間がかかります。Bash ツールの待ち時間は300秒にします。
-
 
 ### 公開対策の受入範囲と残るリスク
 
