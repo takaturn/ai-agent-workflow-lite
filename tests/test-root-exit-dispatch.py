@@ -105,17 +105,45 @@ class DispatchTest(unittest.TestCase):
                 self.assertIn(str(self.work), context)
                 self.assertNotIn(notice, context)
         # The Stop reason never carries the notice, even when due.
-        self.assertNotIn(notice, self.run_hook()["reason"])
+        self.assertNotIn(notice, json.dumps(self.run_hook()))
 
-    def test_undeclared_blocks_once_then_stops(self):
-        self.assertEqual(self.run_hook()["decision"], "block")
-        self.assertEqual(self.run_hook(active=True)["stopReason"], "work_not_declared")
-        # A later user turn does not repeat the reminder.
-        self.assertEqual(self.run_hook()["stopReason"], "work_not_declared")
-        # Migration (Issue #63): after a reminder (asked=true), a version 1 declaration
-        # with work stops with an error instead of another block.
+    def test_undeclared_session_ends_normally(self):
+        # Declaring work is optional (Issue #136): no work.json, no block, no lock or state written.
+        self.assertEqual(self.run_hook(), {})
+        self.assertEqual(self.run_hook(active=True), {})
+        self.assertFalse((self.work.parent / "continuation.json").exists())
+        self.assertFalse((self.work.parent / ".lock").exists())
+        # A version 1 declaration with work is still invalid (Issue #63): one repair block, then an error stop.
         self.write_v1()
-        self.assertEqual(self.run_hook()["stopReason"], "root_exit_check_error")
+        self.assertEqual(self.run_hook()["decision"], "block")
+        self.assertEqual(self.run_hook(active=True)["stopReason"], "root_exit_check_error")
+
+    def test_deleting_declared_work_does_not_escape(self):
+        # Work declared earlier in the session (a Stop saw it) and then deleted: ask once, then stop.
+        self.declare(work=[dict(id="tests", kind="root", state="ready")])
+        self.assertEqual(self.run_hook()["decision"], "block")
+        self.work.unlink()
+        self.assertEqual(self.run_hook(active=True)["decision"], "block")
+        self.assertEqual(self.run_hook(active=True)["stopReason"], "work_not_declared")
+
+    def test_tracked_work_without_plan(self):
+        # Issue #136: plan is optional; without one, added work never triggers a replan.
+        def declare(work, plan=None):
+            self.declare(work=work)
+            decl = json.loads(self.work.read_text())
+            decl["plan"] = plan
+            self.work.write_text(json.dumps(decl))
+        a, b = dict(id="a", kind="root", state="done"), dict(id="b", kind="root", state="done")
+        declare([a])
+        self.assertEqual(self.run_hook()["stopReason"], "all_declared_checks_complete")
+        declare([a, b])
+        self.assertEqual(self.run_hook()["stopReason"], "all_declared_checks_complete")
+        # Adding a plan later is accepted and checked like any plan.
+        declare([a, b], plan=dict(deliverables=[dict(id="d1", source="item", worker=None)],
+                                  decision="serial", reason="one deliverable"))
+        self.assertEqual(self.run_hook()["stopReason"], "all_declared_checks_complete")
+        declare([a, b], plan=dict(deliverables=[], decision="serial", reason="x"))
+        self.assertEqual(self.run_hook()["decision"], "block")  # invalid plan: one repair block
 
     def write_v1(self):
         self.work.parent.mkdir(parents=True, exist_ok=True)

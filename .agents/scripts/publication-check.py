@@ -11,11 +11,29 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lintgate
+from pubtext import Blocked, classify
 
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def body_record(command, inputs):
+    """Bind the body files of a gh write to the scanned --file inputs (Issue #106).
+
+    textlint no longer runs here (Issue #136); the binding stays so that every
+    published body is a file that went through the secret scan.
+    """
+    files = classify(command)
+    if files is None:
+        return {'mode': 'not-required'}
+    datas = []
+    for name in files:
+        resolved = str(Path(name).resolve())
+        if resolved not in inputs:
+            raise Blocked('body file is not among --file inputs; pass it with --file')
+        datas.append(inputs[resolved])
+    return {'mode': 'body', 'body_sha256': digest(b'\0'.join(datas))}
 
 
 def snapshot(args):
@@ -176,9 +194,6 @@ def main():
     parser.add_argument('--context-reviewed', action='store_true',
                         help='Root attests contextual review of all inputs and command')
     parser.add_argument('--receipt')
-    parser.add_argument('--lint-skip', help='install-failed|textlint-error, only after prepare observed it')
-    parser.add_argument('--lint-reviewed', help='value printed with the textlint findings')
-    parser.add_argument('--lint-base', help='previous body; findings on its unchanged lines are ignored')
     # Separate command explicitly, so gate options cannot be confused with CLI args.
     argv = sys.argv[1:]
     # Help only before --: after it, -h/--help belong to the publication command.
@@ -201,9 +216,9 @@ def main():
                 raise ValueError('contextual review attestation required')
             scan(payloads)
             inputs = {f['path']: data for f, data in zip(identity['files'], payloads)}
-            lint = lintgate.check(args, command, inputs, directory)
+            body = body_record(command, inputs)
             record = {'version': 1, 'identity': identity, 'context_reviewed': True,
-                      'scan': 'gitleaks built-in rules passed', 'lint': lint,
+                      'scan': 'gitleaks built-in rules passed', 'body': body,
                       'at': datetime.now(timezone.utc).isoformat()}
             fd, path = tempfile.mkstemp(prefix='receipt-', suffix='.json', dir=directory)
             with os.fdopen(fd, 'w') as stream:
@@ -223,7 +238,7 @@ def main():
                         record.get('context_reviewed') is not True or
                         record.get('scan') != 'gitleaks built-in rules passed' or
                         record.get('attempted') or
-                        not lintgate.verify(record.get('lint'), command,
+                        record.get('body') != body_record(command,
                             {f['path']: data for f, data in zip(identity['files'], payloads)})):
                     raise ValueError('missing, changed or consumed verification; publication blocked')
                 # Repeat automated scan immediately before the attempt. Persist
@@ -238,8 +253,8 @@ def main():
                 if check_policy(args.policy_root) != policy:
                     raise ValueError('policy changed before dispatch')
                 return subprocess.run(command, check=False).returncode
-    except lintgate.LintBlocked as error:
-        # Fixed text with line numbers and rule names only, never body text.
+    except Blocked as error:
+        # Fixed text only, never body text.
         print('publication-check: ' + str(error) + '; publication blocked', file=sys.stderr)
         return 3
     except (OSError, ValueError, subprocess.SubprocessError):

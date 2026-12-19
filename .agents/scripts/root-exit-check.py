@@ -84,7 +84,7 @@ def plan(value, work):
 
 
 def declaration(value):
-    """The only Root-written input: required work with its plan, or an out-of-scope reason."""
+    """The only Root-written input: required work with an optional plan, or an out-of-scope reason."""
     require(isinstance(value, dict) and type(value.get("version")) is int)
     if value["version"] == 1:
         exact(value, "version task_id stop out_of_scope work")
@@ -98,9 +98,10 @@ def declaration(value):
             (isinstance(value["out_of_scope"], str) and value["out_of_scope"].strip()))
     require(isinstance(value["work"], list) and len(value["work"]) <= 1000)
     if value["work"]:
-        # Tracked work needs a plan; it cannot also claim to be out of scope.
+        # Tracked work cannot also claim to be out of scope; its plan is optional (Issue #136).
         require(value["version"] == 2 and value["out_of_scope"] is None)
-        plan(value["plan"], value["work"])
+        if value["plan"] is not None:
+            plan(value["plan"], value["work"])
     else:
         # An empty template is not a declaration: either list work or say why none is tracked.
         require(value["out_of_scope"] is not None)

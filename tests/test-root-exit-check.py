@@ -154,7 +154,6 @@ class ExitCheck(unittest.TestCase):
                        dict(work=work * 2, plan=SERIAL),
                        # Version and plan combinations (Issue #63 spec 2).
                        dict(version=3), dict(version=True), dict(plan=SERIAL, out_of_scope="x"),
-                       dict(work=work), dict(work=work, plan=None),
                        dict(work=work, plan=SERIAL, out_of_scope="x"),
                        dict(version=1, work=work), dict(version=1, work=work, stop="explicit_stop"),
                        dict(version=1, out_of_scope="x", plan=None),
@@ -184,6 +183,8 @@ class ExitCheck(unittest.TestCase):
             with self.subTest(v1=change), self.assertRaises(ValueError):
                 checker.inspect({**v1, "version": 1, **change}, [], None)
         for change in (dict(out_of_scope="x"),
+                       # The plan is optional for tracked work (Issue #136).
+                       dict(work=work), dict(work=work, plan=None),
                        dict(work=work, plan=SERIAL),
                        dict(work=work, plan={**SERIAL, "deliverables": [
                            dict(id=f"d{i}", source="item", worker=None) for i in range(50)]}),
