@@ -17,6 +17,7 @@ CLI から **必要なときだけサブエージェントを起動し、その�
 - `.agents/scripts/launch-gate.py`: タスクごとの子CLI起動回数を外部stateで予約し、上限（既定6回）で止める
 - `.agents/scripts/session-tokens.py`: 子CLIが手元に残すセッション記録から、そのrunのトークン数（Claudeは費用も）を集計して `summary.json` の `token_usage` に入れる。対象のセッションがちょうど1つに決まらなければ `null`
 - `.agents/scripts/select-model.jq`: `run-agent.sh` とテストが共有する、role・tier からモデルと effort を選ぶ判定（不正なら何も返さない）
+- `.agents/scripts/textlint-check.py`: 任意の textlint 検査の入口。固定した textlint を一時ディレクトリに入れて検査し、`<ファイル>:<行>:<ルール名> <メッセージ>` を出す（Issue #127。使い方は `ai-writing-lint`）
 - `.agents/config/models.json`: role（implement / review）ごとの light / standard / deep の明示マッピングと、providerごとの許可effort一覧
 - `tests/test-runner.sh`: Herdr を模擬した決定論的なテスト
 

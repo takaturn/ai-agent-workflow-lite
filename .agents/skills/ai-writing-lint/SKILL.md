@@ -26,23 +26,22 @@ description: Optional Root-only textlint check of Japanese text (preset-ai-writi
 ## コマンド
 
 ```bash
-cp <リポジトリ>/.agents/tools/textlint/package.json <リポジトリ>/.agents/tools/textlint/package-lock.json <作業ディレクトリ>/
-cp <写し>.md <作業ディレクトリ>/
-cd <作業ディレクトリ>
-npm ci --ignore-scripts
-./node_modules/.bin/textlint --config <リポジトリ>/.agents/config/textlintrc.json -f json -o <作業ディレクトリ>/textlint-result.json <作業ディレクトリ>/<写し>.md
+python3 .agents/scripts/textlint-check.py <ファイル>...
 ```
 
-1. 作業ディレクトリは、リポジトリと Wiki の clone の外に `mktemp -d` で作る。終わったら、その作業ディレクトリごと消す。`node_modules` はリポジトリと Wiki の clone の中に作らない。
-2. 検査するのは写しで、拡張子 `.md` にする。既存のファイルは丸ごと写し、変えた行（`git diff -U0 HEAD` の `+` 側）から始まる指摘だけを扱う。
-3. `npm ci` は npm registry から取得したコードをローカルで動かす。外部へのアクセスなので、AGENTS.md の承認の規定のとおり、承認を得てから実行する。
-4. `-f json -o` を付けると、指摘があっても exit 0 になり、設定の誤りと区別できる。
+1. Root の main の checkout（子の worktree ではない）の root で実行する。Claude Code では `.claude/settings.json` の許可ルールで、このコマンドを確認なしに実行させる（Issue #127）。スクリプトは一時ディレクトリにロックファイルから `npm ci --ignore-scripts` で textlint を入れて検査し、終わったら消す。textlint は空の `HOME` で動かす。リポジトリと Wiki の clone の中に `node_modules` は作らない。
+2. 出力は指摘ごとに `<ファイル>:<行>:<ルール名> <メッセージ>` の1行。指摘があってもなくても exit 0、ないファイルは exit 2。次のときは理由を出して exit 3 にする。
+   - `not-main-worktree`／`uncommitted-changes`: main の checkout でない、またはスクリプト・ロックファイル・設定に commit していない変更がある。許可ルールで動くものを、子の worktree や手元の変更で変えさせないため。
+   - `install-failed`／`textlint-error`: 入れられない、または textlint の結果が読めない。
+   - `not-checked: <ファイル>`: textlint が扱わない拡張子（`.json` など）で、検査されなかった。
+3. 既存のファイルは丸ごと渡し、変えた行（`git diff -U0 HEAD` の `+` 側）から始まる指摘だけを扱う。Issue・PR の本文やコメントは `.md` のファイルに書いてから渡す。
+4. Codex は `.claude/settings.json` を読まないので、この許可は効かない（Codex での扱いは確かめていない）。手で `npm ci` を実行するとき（このスクリプトを使わないとき）は、AGENTS.md の承認の規定のとおり承認を得る。
 
 ## 指摘の扱い
 
 textlint の指摘は Reviewer の指摘ではない。`review-findings` は読まない。
 
-1. 項目はルール名（`ruleId` の最後の `/` の後ろ）で分ける。textlint 15.8.0 では `ai-tech-writing-guideline` の `severity: "info"` が効かないため。
+1. 項目はルール名（出力の3つ目の欄）で分ける。textlint 15.8.0 では `ai-tech-writing-guideline` の `severity: "info"` が効かないため。
 2. `ai-tech-writing-guideline` は提案として扱い、理由を書かずに見送ってよい。
 3. ほかの指摘は、直すか、理由を1行で示して見送る。コードの識別子、引用、行番号の参照、誤検知、分けられない表の行やコマンドの `sentence-length` は見送ってよい。
 4. 公開する文や commit には textlint の出力を貼らない。指摘が0件でも、文章の質を確かめたとは報告しない。

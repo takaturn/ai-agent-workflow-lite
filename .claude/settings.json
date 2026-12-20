@@ -5,7 +5,8 @@
       "Edit(~/ghq/github.com/takaturn/ai-agent-workflow-lite.wiki/**)",
       "Bash(gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}' -f id=:*)",
       "Bash(uvx ruff@latest check)",
-      "Bash(uvx ruff@latest check .)"
+      "Bash(uvx ruff@latest check .)",
+      "Bash(python3 .agents/scripts/textlint-check.py:*)"
     ],
     "deny": [
       "Edit(~/ghq/github.com/takaturn/ai-agent-workflow-lite.wiki/.git/**)"
