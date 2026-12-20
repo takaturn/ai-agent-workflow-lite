@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fixtures for textlint-check.py (Issue #127) with fake npm and node; no network or real textlint."""
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -8,9 +9,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / ".agents/scripts/textlint-check.py"
+GUARDED = (".agents/scripts/textlint-check.py", ".agents/config/textlintrc.json",
+           ".agents/tools/textlint/package.json", ".agents/tools/textlint/package-lock.json")
 
-# Each fake records what it saw under $HOME (the one control channel the script passes on).
+# Each fake records what it saw under $HOME (npm) or the fixture's record dir (node, whose HOME is replaced).
 FAKE_NPM = """#!/bin/sh
 pwd > "$HOME/npm-cwd"
 ls > "$HOME/npm-ls"
@@ -19,22 +21,37 @@ printf '%s\\n' "$@" > "$HOME/npm-args"
 exit "$(cat "$HOME/npm-exit" 2>/dev/null || echo 0)"
 """
 FAKE_NODE = """#!/bin/sh
-printf '%s\\n' "$@" > "$HOME/node-args"
+rec=@REC@
+pwd > "$rec/node-cwd"
+env > "$rec/node-env"
+printf '%s\\n' "$@" > "$rec/node-args"
 out=
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
-[ -f "$HOME/node-result" ] && cp "$HOME/node-result" "$out"
-exit 1
+[ -f "$rec/node-result" ] && cp "$rec/node-result" "$out"
+exit 0
 """
+
+
+def git(cwd, *args):
+    subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True)
 
 
 class TextlintCheck(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
-        self.home, self.bin, self.work = base / "home", base / "bin", base / "work"
+        self.repo, self.home, self.bin, self.work = base / "repo", base / "home", base / "bin", base / "work"
         for d in (self.home, self.bin, self.work):
             d.mkdir()
-        for name, text in (("npm", FAKE_NPM), ("node", FAKE_NODE)):
+        # A committed copy of the script and its pinned files, so the guard sees a clean main worktree.
+        for rel in GUARDED:
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / rel, self.repo / rel)
+        git(self.repo, "init", "-q")
+        git(self.repo, "add", ".")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "fixture")
+        self.script = self.repo / GUARDED[0]
+        for name, text in (("npm", FAKE_NPM), ("node", FAKE_NODE.replace("@REC@", str(self.home)))):
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
         (self.work / "a.md").write_text("本文\n", encoding="utf-8")
@@ -44,15 +61,18 @@ class TextlintCheck(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_check(self, *files):
-        return subprocess.run([sys.executable, "-I", str(SCRIPT), *files], cwd=self.work, env=self.env,
+    def run_check(self, *files, script=None):
+        return subprocess.run([sys.executable, "-I", str(script or self.script), *files], cwd=self.work, env=self.env,
                               capture_output=True, text=True, check=False)
 
     def result(self, entries):
         (self.home / "node-result").write_text(json.dumps(entries), encoding="utf-8")
 
+    def path(self, name):
+        return str((self.work / name).resolve())
+
     def test_findings_are_printed_one_per_line_and_exit_zero(self):
-        a, b = str((self.work / "a.md").resolve()), str((self.work / "b.md").resolve())
+        a, b = self.path("a.md"), self.path("b.md")
         self.result([{"filePath": a, "messages": [
             {"line": 3, "ruleId": "@textlint-ja/preset-ai-writing/no-ai-list-formatting", "message": "multi\n  line"},
             {"line": 5, "ruleId": "sentence-length", "message": "long"}]},
@@ -63,40 +83,62 @@ class TextlintCheck(unittest.TestCase):
         self.assertEqual(out.stderr, "")
         # npm ci from the lockfile only, scripts off, no secrets passed on.
         self.assertEqual((self.home / "npm-args").read_text().split(), ["ci", "--ignore-scripts", "--no-audit", "--no-fund"])
-        npm_env = (self.home / "npm-env").read_text()
-        self.assertNotIn("token-must-not-leak", npm_env)
-        self.assertIn("npm_config_ignore_scripts=true", npm_env.splitlines())
-        tools = Path((self.home / "npm-cwd").read_text().strip())
         self.assertEqual((self.home / "npm-ls").read_text().split(), ["package-lock.json", "package.json"])
+        npm_env = (self.home / "npm-env").read_text().splitlines()
+        self.assertNotIn("GH_TOKEN=token-must-not-leak", npm_env)
+        self.assertIn("npm_config_ignore_scripts=true", npm_env)
+        # textlint (the fetched code) runs in the install dir with neither the secret nor the real HOME.
+        tools = Path((self.home / "npm-cwd").read_text().strip())
+        self.assertEqual((self.home / "node-cwd").read_text().strip(), str(tools))
+        node_env = (self.home / "node-env").read_text().splitlines()
+        self.assertNotIn("GH_TOKEN=token-must-not-leak", node_env)
+        self.assertIn(f"HOME={tools.parent / 'home'}", node_env)
         args = (self.home / "node-args").read_text().splitlines()
         self.assertEqual(args[0], str(tools / "node_modules/textlint/bin/textlint.js"))
-        self.assertEqual(args[1:3], ["--config", str(ROOT / ".agents/config/textlintrc.json")])
+        self.assertEqual(args[1:3], ["--config", str(self.repo / ".agents/config/textlintrc.json")])
         self.assertEqual(args[-2:], [a, b])
         # The temporary install is removed, and nothing is installed next to the files.
-        self.assertFalse(tools.exists())
+        self.assertFalse(tools.parent.exists())
         self.assertEqual(sorted(p.name for p in self.work.iterdir()), ["a.md", "b.md"])
 
     def test_no_findings_print_nothing(self):
-        self.result([{"filePath": str((self.work / "a.md").resolve()), "messages": []}])
+        self.result([{"filePath": self.path("a.md"), "messages": []}])
         out = self.run_check("a.md")
         self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
 
     def test_failures_exit_three_with_reason_only(self):
         cases = {
             "npm fails": ("install-failed", lambda: (self.home / "npm-exit").write_text("1")),
-            "no result": ("install-failed", lambda: None),
+            "no result": ("textlint-error", lambda: None),
             "malformed result": ("textlint-error", lambda: self.result({"not": "a list"})),
             "missing key": ("textlint-error", lambda: self.result([{"filePath": "x", "messages": [{"line": 1}]}])),
+            "file left out": ("not-checked: b.md", lambda: self.result([{"filePath": self.path("a.md"), "messages": []}])),
         }
         for name, (reason, prepare) in cases.items():
             with self.subTest(name):
                 for f in ("npm-exit", "node-result"):
                     (self.home / f).unlink(missing_ok=True)
                 prepare()
-                out = self.run_check("a.md")
+                out = self.run_check("a.md", "b.md")
                 self.assertEqual(out.returncode, 3)
                 self.assertEqual(out.stdout, "")
                 self.assertEqual(out.stderr, f"textlint-check: {reason}\n")
+
+    def test_refuses_outside_the_committed_main_worktree(self):
+        self.result([{"filePath": self.path("a.md"), "messages": []}])
+        tree = Path(self.tmp.name) / "tree"
+        git(self.repo, "worktree", "add", "-q", "--detach", str(tree))
+        lock = self.repo / GUARDED[3]
+        cases = {
+            "linked worktree": ("not-main-worktree", tree / GUARDED[0], lambda: None),
+            "edited lockfile": ("uncommitted-changes", None, lambda: lock.write_text("{}")),
+        }
+        for name, (reason, script, prepare) in cases.items():
+            with self.subTest(name):
+                prepare()
+                out = self.run_check("a.md", script=script)
+                self.assertEqual((out.returncode, out.stdout, out.stderr), (3, "", f"textlint-check: {reason}\n"))
+                self.assertFalse((self.home / "npm-args").exists())
 
     def test_missing_file_exits_two_before_install(self):
         out = self.run_check("a.md", "nope.md")

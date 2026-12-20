@@ -29,8 +29,11 @@ description: Optional Root-only textlint check of Japanese text (preset-ai-writi
 python3 .agents/scripts/textlint-check.py <ファイル>...
 ```
 
-1. リポジトリの root で実行する。Claude Code では `.claude/settings.json` の許可ルールで、このコマンドを確認なしに実行させる（Issue #127）。スクリプトは一時ディレクトリにロックファイルから `npm ci --ignore-scripts` で textlint を入れて検査し、終わったら消す。リポジトリと Wiki の clone の中に `node_modules` は作らない。
-2. 出力は指摘ごとに `<ファイル>:<行>:<ルール名> <メッセージ>` の1行。指摘があってもなくても exit 0、ないファイルは exit 2、入れられない・結果が読めないときは理由（`install-failed`／`textlint-error`）を出して exit 3。
+1. Root の main の checkout（子の worktree ではない）の root で実行する。Claude Code では `.claude/settings.json` の許可ルールで、このコマンドを確認なしに実行させる（Issue #127）。スクリプトは一時ディレクトリにロックファイルから `npm ci --ignore-scripts` で textlint を入れて検査し、終わったら消す。textlint は空の `HOME` で動かす。リポジトリと Wiki の clone の中に `node_modules` は作らない。
+2. 出力は指摘ごとに `<ファイル>:<行>:<ルール名> <メッセージ>` の1行。指摘があってもなくても exit 0、ないファイルは exit 2。次のときは理由を出して exit 3 にする。
+   - `not-main-worktree`／`uncommitted-changes`: main の checkout でない、またはスクリプト・ロックファイル・設定に commit していない変更がある。許可ルールで動くものを、子の worktree や手元の変更で変えさせないため。
+   - `install-failed`／`textlint-error`: 入れられない、または textlint の結果が読めない。
+   - `not-checked: <ファイル>`: textlint が扱わない拡張子（`.json` など）で、検査されなかった。
 3. 既存のファイルは丸ごと渡し、変えた行（`git diff -U0 HEAD` の `+` 側）から始まる指摘だけを扱う。Issue・PR の本文やコメントは `.md` のファイルに書いてから渡す。
 4. Codex は `.claude/settings.json` を読まないので、この許可は効かない（Codex での扱いは確かめていない）。手で `npm ci` を実行するとき（このスクリプトを使わないとき）は、AGENTS.md の承認の規定のとおり承認を得る。
 
