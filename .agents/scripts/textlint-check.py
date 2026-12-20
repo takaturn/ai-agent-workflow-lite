@@ -39,11 +39,13 @@ running = []
 
 
 def child_env(home=None):
+    """Environment for npm ci, or, with home, for textlint (no npm_config_*: it can carry registry tokens)."""
     env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
-    env.update({k: v for k, v in os.environ.items() if k.startswith('npm_config_')})
-    env['npm_config_ignore_scripts'] = 'true'
     if home is not None:
         env['HOME'] = str(home)
+        return env
+    env.update({k: v for k, v in os.environ.items() if k.startswith('npm_config_')})
+    env['npm_config_ignore_scripts'] = 'true'
     return env
 
 

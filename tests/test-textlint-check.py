@@ -56,7 +56,8 @@ class TextlintCheck(unittest.TestCase):
             (self.bin / name).chmod(0o755)
         (self.work / "a.md").write_text("本文\n", encoding="utf-8")
         (self.work / "b.md").write_text("text\n", encoding="utf-8")
-        self.env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.home), "GH_TOKEN": "token-must-not-leak"}
+        self.env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.home), "GH_TOKEN": "token-must-not-leak",
+                    "npm_config__authToken": "npm-token"}
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -87,11 +88,13 @@ class TextlintCheck(unittest.TestCase):
         npm_env = (self.home / "npm-env").read_text().splitlines()
         self.assertNotIn("GH_TOKEN=token-must-not-leak", npm_env)
         self.assertIn("npm_config_ignore_scripts=true", npm_env)
+        self.assertIn("npm_config__authToken=npm-token", npm_env)  # npm ci may need registry auth
         # textlint (the fetched code) runs in the install dir with neither the secret nor the real HOME.
         tools = Path((self.home / "npm-cwd").read_text().strip())
         self.assertEqual((self.home / "node-cwd").read_text().strip(), str(tools))
         node_env = (self.home / "node-env").read_text().splitlines()
         self.assertNotIn("GH_TOKEN=token-must-not-leak", node_env)
+        self.assertFalse([v for v in node_env if v.startswith("npm_config_")])
         self.assertIn(f"HOME={tools.parent / 'home'}", node_env)
         args = (self.home / "node-args").read_text().splitlines()
         self.assertEqual(args[0], str(tools / "node_modules/textlint/bin/textlint.js"))
