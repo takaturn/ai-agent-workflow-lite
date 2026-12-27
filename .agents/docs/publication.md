@@ -146,10 +146,10 @@ scanner 失敗/不在・候補検出・検査中の入力の変更は、コマ�
 
 これらの hook とラッパーは、誤操作を防ぐ協調的な仕組みです。同じ主体による意図的な無効化、未導入 clone、raw API 投稿などを技術的に排除する保証はありません。Root 全面隔離や迂回不能を達成したとは扱いません。
 
-AI が `gh pr merge` を実行しないことは、AGENTS.md の協調的な運用ルールで、技術的には強制されません。AI が作業中に保護対象を書き換えてその場で従うことや、導入済みの `.git/hooks/pre-push` を直接書き換えることは、以前の guard でも防げていませんでした。
+AI が `gh pr merge` を実行しないことは、AGENTS.md の協調的な運用ルールで、技術的には強制されません。AI が作業中に保護対象を書き換えてその場で従うことや、導入済みの `.git/hooks/pre-push` を直接書き換えることも防げません。
 
 Claude Code の project hook（`matcher: "Agent"` の委譲手段 hook）は、次を確認して初めて有効と扱います。workspace を信頼したうえで、`/hooks` で定義が読み込まれていることです。設定ファイルの配置だけでは、有効と報告しません。
 
-`disableAllHooks` などのユーザー設定で無効化できる点は、AGENTS.md の受容済みリスクです。エラー/timeout が CLI 側で fail-open になる可能性もあります。native pre-push の拒否確認と、各 CLI 実機の拒否確認は分けます。グローバル設定は変更しません。
+`disableAllHooks` などのユーザー設定で、hook は無効化できます。エラー/timeout が CLI 側で fail-open になる可能性もあります。native pre-push の拒否確認と、各 CLI 実機の拒否確認は分けます。グローバル設定は変更しません。
 
 [Codex hook 仕様](https://learn.chatgpt.com/docs/hooks)

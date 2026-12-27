@@ -121,5 +121,3 @@ bash tests/test-worktree.sh
 - `git worktree list --porcelain`
 - 片方を中断した後の他方の継続
 - 他方のファイルが混入しないこと
-
-Esc 後の背景プロセス全停止、実行中の追加指示、反復安定性は未検証です。

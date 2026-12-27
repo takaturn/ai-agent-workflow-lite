@@ -12,7 +12,7 @@ CLI から **必要なときだけサブエージェントを起動し、その�
 
 | 置き場所 | 書くもの |
 |---|---|
-| `README.md` | 目的、前提、最初の動かし方、地図、このリポジトリ固有の事実 |
+| `README.md` | 目的、前提、最初の動かし方、地図、このリポジトリ固有の決まり（詳しい記録は Wiki） |
 | [AGENTS.md](AGENTS.md) | エージェントが常に守る規則 |
 | `.agents/skills/` | 場面ごとの手順 |
 | `.agents/docs/` | 人もエージェントも読む仕組みの仕様。導入先にもコピーされる |
@@ -95,8 +95,8 @@ Codex の開発の standard は Luna High です。Issue #43 の再試験（[Wik
 
 - 3構成を各2回試し、全回合格した
 - Luna High の費用は Terra Medium の1/2〜1/5
-- Luna High の所要時間は約1.7倍
-- Luna Max は費用・時間とも大きい
+- Luna High の時間は Terra Medium の約1.7倍
+- Luna Max は Luna High より費用・時間とも大きい
 
 試した3構成は、Terra Medium・Luna High・Luna Max です。費用は API 換算で、Luna Max は採用していません。試験は小さなタスク1種類だけなので、難しい作業では deep（Sol High）を使ってください。
 
@@ -137,7 +137,7 @@ Codex の開発の standard は Luna High です。Issue #43 の再試験（[Wik
 | 1 | 難易度とリスクを分けて判断し、`.agents/` の編集というだけで deep にしません。 | AGENTS.md、orchestrate の [Routing](.agents/skills/orchestrate/SKILL.md#routing) 2・3 |
 | 2 | 権限内の通常の修正・テスト・指摘の修正は続けます。許可されていない破壊的変更・権限昇格・仕様変更・PR merge はしません。 | AGENTS.md、orchestrate の [Shared execution policy](.agents/skills/orchestrate/SKILL.md#shared-execution-policy) |
 | 3 | Herdr は実際の pane と layout で確かめます。確かめられなければ委譲をやめ、止まる理由を伝えます。無断で別の実行環境に切り替えません。 | AGENTS.md、orchestrate の [Delegate with Herdr](.agents/skills/orchestrate/SKILL.md#delegate-with-herdr) |
-| 4 | 子の数の上限（Writer は最大2で1 worktree に1つ、Reader と Reviewer は合わせて1、子は全体で3）は Root の割当の規約です。runner が数えるのはタスクごとの起動回数です。 | orchestrate の [Shared execution policy](.agents/skills/orchestrate/SKILL.md#shared-execution-policy)、[launch-gate](.agents/docs/launch-gate.md) |
+| 4 | 子の数の上限（Writer は最大2で1 worktree に1つ、Reader と Reviewer は合わせて1、子は全体で3）は Root の割当の規約です。同時に動く子の数を runner が自動で制限するものではありません。runner が数えるのはタスクごとの起動回数です。 | orchestrate の [Shared execution policy](.agents/skills/orchestrate/SKILL.md#shared-execution-policy)、[launch-gate](.agents/docs/launch-gate.md) |
 | 5 | 子の出力を何度も読み直しません。子は最後に短い結果を返し、Root は `result.md` があれば1回読みます。無いときは runner が出した画面の結果を読みます。 | orchestrate の [Delegate with Herdr](.agents/skills/orchestrate/SKILL.md#delegate-with-herdr) と [Child handoff](.agents/skills/orchestrate/SKILL.md#child-handoff) |
 | 6 | 役割と権限を分けます。Writer は承認済みの範囲を専用 worktree で編集します。Reader と Reviewer は編集・commit/push・外部の変更・子の起動をしません。 | orchestrate の [Reader handoff and collection](.agents/skills/orchestrate/SKILL.md#reader-handoff-and-collection)、[child-runs の起動の設定](.agents/docs/child-runs.md#起動の設定) |
 | 7 | Reader を起動する条件、根拠の書き方、起動の前の割当の照合は orchestrate にあります。 | orchestrate の [Reader handoff and collection](.agents/skills/orchestrate/SKILL.md#reader-handoff-and-collection) と [Shared execution policy](.agents/skills/orchestrate/SKILL.md#shared-execution-policy) |
@@ -155,9 +155,9 @@ Codex の開発の standard は Luna High です。Issue #43 の再試験（[Wik
 
 同じ主体による意図的な無効化、未導入 clone、raw API 投稿などを技術的に排除する保証はありません。この残存リスクを受容した範囲で、受入を判断します。
 
-CI の `protected-changes` job は、保護対象に当たる変更ファイルの一覧を job summary に表示します。`.github/workflows` は保護対象に含まれません。そのため、PR が workflow を書き換えた場合の表示は信頼できません。該当があっても CI は失敗しません。
+CI の `protected-changes` job は、保護対象に当たる変更ファイルの一覧を job summary に表示します。job は base commit の版の script を実行するので、PR が一覧や script を書き換えても通知は消えません。`.github/workflows` は保護対象に含まれません。そのため、PR が workflow を書き換えた場合の表示は信頼できません。該当があっても CI は失敗しません。
 
-main の ruleset は、PR 必須・必要承認数0です。AI が `gh pr merge` を実行しないことは、技術的には強制されません。repo は public なので、ルールを弱めた commit も、feature branch への push の時点で公開されます。main に入るのを止めるのは人の merge だけです。秘密情報は、従来どおり Gitleaks が止めます。
+main の ruleset は、PR 必須・必要承認数0です。AI が `gh pr merge` を実行しないことは、技術的には強制されません。repo は public なので、ルールを弱めた commit も、feature branch への push の時点で公開されます。main に入るのを止めるのは人の merge だけです。秘密情報は、従来どおり Gitleaks が止めます。`disableAllHooks` などで hook を無効化できる点は、受容済みのリスクです。AI が保護対象や導入済みの hook を書き換えることは、以前の guard でも防げていませんでした。
 
 ### CLI の版（Issue #30）
 
@@ -171,7 +171,14 @@ runner は CLI の版を検査しません。以降の版でフラグの意味�
 - [Issue #5](https://github.com/takaturn/ai-agent-workflow-lite/wiki/Issue-5-Two-Worker-Autonomous-Acceptance): 2 Worker の同時稼働と受入
 - [Issue #43](https://github.com/takaturn/ai-agent-workflow-lite/wiki/Issue-43-Model-Trial): 役割別モデルの試験
 
-Issue #5 では、別 Pane・別 worktree の同時稼働、ターン中断の分離、個別成果検証を確かめました。背景プロセス全停止の保証とは区別します。新規 Root の盲検評価・反復安定性は未検証です。
+Issue #5 では、次を確かめました。
+
+- 別 Pane・別 worktree の同時稼働
+- ターン中断の分離
+- 個別成果検証
+- 完了後の追加指示
+
+CLI の成功と成果の成功を区別しています。Esc 後の背景プロセス全停止、実行中の追加指示、反復安定性は未検証です。新規 Root の盲検評価も未検証です。
 
 Wiki にページがない記録は次のとおりです。
 
