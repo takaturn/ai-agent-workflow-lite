@@ -14,6 +14,7 @@
     ".agents/scripts/textlint-check.py",
     ".agents/config/textlintrc.json",
     ".agents/tools/textlint/package.json",
-    ".agents/tools/textlint/package-lock.json"
+    ".agents/tools/textlint/package-lock.json",
+    ".agents/tools/textlint/rules"
   ]
 }
