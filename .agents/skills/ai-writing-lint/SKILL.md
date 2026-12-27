@@ -33,7 +33,7 @@ description: Optional Root-only textlint check of Japanese text (preset-ai-writi
 2. 超えるときは箇条書きを考える。1項目は40字以内、1つの箇条書きは8項目までにする。
 3. それでも表せないときは、mermaid の図と文章を組み合わせる。
 
-2と3は、人が読むファイル（README.md など）に当てる。AGENTS.md や Skill のように子のエージェントが読む文書には当てず、図も使わない。
+2と3は、人が読むファイル（README.md など）に当てる。AGENTS.md や Skill のようにエージェントが読む文書には当てず、図も使わない。
 
 `list-item-limits` は2を数える。項目の字数は、項目の文とインラインのコードの字数とし、リンク先、コードブロック、入れ子の箇条書きは数えない。番号付きの箇条書きも数える。
 

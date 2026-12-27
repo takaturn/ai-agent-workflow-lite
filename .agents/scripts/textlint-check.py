@@ -88,7 +88,9 @@ def guard():
     git_dir, common = git('rev-parse', '--absolute-git-dir'), git('rev-parse', '--path-format=absolute', '--git-common-dir')
     if git_dir.returncode or common.returncode or git_dir.stdout.strip() != common.stdout.strip():
         return 'not-main-worktree'
-    changed = git('status', '--porcelain', '--', *GUARDED)
+    # textlint loads every rule file in the rules directory, so new files count even when
+    # untracked files are hidden by config or ignored by an exclude file.
+    changed = git('status', '--porcelain', '--untracked-files=all', '--ignored=matching', '--', *GUARDED)
     if changed.returncode or changed.stdout.strip():
         return 'uncommitted-changes'
     return None

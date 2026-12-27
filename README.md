@@ -29,9 +29,9 @@ CLI から **必要なときだけサブエージェントを起動し、その�
 
 単独 Worker の実測結果は [Issue #3 の GitHub Wiki](https://github.com/takaturn/ai-agent-workflow-lite/wiki/Issue-3-Herdr-Single-Worker-E2E) を参照してください。
 
-[Issue #5 の公開記録](https://github.com/takaturn/ai-agent-workflow-lite/wiki/Issue-5-Two-Worker-Autonomous-Acceptance)には、Codex light 2体を別worktree・別Paneで動かした次の結果を記録しています。
+[Issue #5 の公開記録](https://github.com/takaturn/ai-agent-workflow-lite/wiki/Issue-5-Two-Worker-Autonomous-Acceptance)には、次を記録しています。
 
-- 同時working
+- Codex light 2体の同時working（別worktree・別Pane）
 - 個別成果検証
 - pair runnerのexit 0
 - ターン中断の分離
@@ -79,7 +79,7 @@ bash .agents/scripts/run-agent.sh implement claude light /tmp/ai-work-demo.txt
 | codex | implement | `gpt-6-luna` low | `gpt-6-luna` high | `gpt-6.1-sol` high |
 | codex | review | `gpt-6-luna` low | `gpt-6.1-sol` medium | `gpt-6.1-sol` high |
 
-未定義の role・tier、model/effort の欠落・空値、`efforts.<provider>` にない effort は、起動予約と Pane 作成より前に失敗します。別の entry やモデルへ黙って切り替えません。Codex の `ultra`（自動でタスクを委譲する）は、再帰委譲をしない規則に合わないため、一覧から外しています。
+未定義の role・tier、model/effort の欠落・空値、`efforts.<provider>` にない effort は、起動予約と Pane 作成より前に失敗します。別の entry やモデルへ黙って切り替えません。Codex の `ultra`（自動でタスクを委譲する）は、再帰委譲をしない規則と合わないため、一覧に入れていません。
 
 Codex の開発の standard は Luna High です。Issue #43 の再試験（[Wiki](https://github.com/takaturn/ai-agent-workflow-lite/wiki/Issue-43-Model-Trial)）では、Terra Medium・Luna High・Luna Max の3構成を各2回試し、全回合格しました。Luna High の費用（API 換算）は Terra Medium の約2分の1〜5分の1で、所要時間は約1.7倍でした。Luna Max は Luna High より費用・時間ともに大きく、採用していません。試験は小さなタスク1種類だけなので、難しい作業では deep（Sol High）を使ってください。
 
@@ -109,12 +109,12 @@ Codexは実行中に合計を書くため、結果の回収時に記録します
 本文を使うのは、記録が次をすべて満たすときだけです。
 
 - 同じworktreeで、開始から120秒以内に始まった
-- Rootの初回の入力が `Task from Root:` と先頭行で始まる
+- 初回の入力が `Task from Root:` とtaskの先頭行で始まる
 - 上の2つに当たる記録がちょうど1つ
 - 完了が確かめられる
 - 本文が空でない
 
-Rootの初回の入力は、`Task from Root:` とtaskの先頭行で始まります。完了は、Codexでは `task_complete`、Claudeでは `end_turn` で確かめます。どれかが崩れたら `null` にし、従来どおり画面の120行を出します。実行の成否は変えません。
+初回の入力は、Rootが子に送る最初のプロンプトです。完了は、Codexでは `task_complete`、Claudeでは `end_turn` で確かめます。どれかが崩れたら `null` にし、従来どおり画面の120行を出します。実行の成否は変えません。
 
 識別子がない限界は、上のトークン数と同じです。本文を取り違えるとRootの受け入れの判断に響くため、迷う場合はすべて `null` にします。CLIの記録の形式が変わった場合も `null` になります。
 
@@ -176,7 +176,7 @@ close要求前に `close_attempted=true` を保存します。要求後も子が
 
 ## Root終了前の検査（Issue #15、実機受入前）
 
-CodexとClaude Codeのユーザー設定に、`.agents/scripts/root-exit-dispatch.py` をSessionStart/Stop hookとして1回登録します。するとhookは、Herdr上のこのrepositoryのRootを自動で判定します。そして終了前に、Rootが書いた必要作業一覧（`work.json`）と、そのpaneから起動した子runのsummaryを照合します。作業一覧は任意で、書かなければ止めません（Issue #136）。残作業があれば上限付きで継続させ、明示停止・予算停止・権限待ちでは停止します。導入手順、作業一覧の書式、守らない範囲は [Root終了ゲート](.agents/docs/root-exit-gate.md) を参照してください。fixtureテストはhook有効化や実機受入の証拠ではありません。
+CodexとClaude Codeのユーザー設定に、`.agents/scripts/root-exit-dispatch.py` をSessionStart/Stop hookとして1回登録できます。登録すると、hookはHerdr上のこのrepositoryのRootを自動で判定します。そして終了前に、Rootが書いた必要作業一覧（`work.json`）と、そのpaneから起動した子runのsummaryを照合します。作業一覧は任意で、書かなければ止めません（Issue #136）。残作業があれば上限付きで継続させ、明示停止・予算停止・権限待ちでは停止します。導入手順、作業一覧の書式、守らない範囲は [Root終了ゲート](.agents/docs/root-exit-gate.md) を参照してください。fixtureテストはhook有効化や実機受入の証拠ではありません。
 
 ## Worker の branch / worktree 分離（Issue #4）
 
@@ -203,7 +203,7 @@ bash .agents/scripts/check-worker-worktree.sh worker-b 4 /absolute/worker-root/i
 |---|---|---|
 | 通常 | `issue-<N>-<worker-id>` | `feature/issue<N>-<worker-id>`（新しい形）または `feature/issue<N>`（従来の形） |
 | herdr の worktree | 本体の checkout の `.herdr/worktrees/feature-issue<N>-<worker-id>` | `feature/issue<N>-<worker-id>` |
-| `claude -w <任意の名前>` の worktree | 本体の checkout の `.claude/worktrees/` の直下 | `feature/issue<N>-<worker-id>`（作成後に `git -C <path> branch -m feature/issue<N>-<worker-id>` で branch 名を変える） |
+| `claude -w <任意の名前>` の worktree | 本体の checkout の `.claude/worktrees/` の直下 | `feature/issue<N>-<worker-id>`。作成後に `git -C <path> branch -m feature/issue<N>-<worker-id>` で branch 名を変える |
 
 herdr と claude の形では、従来の形 `feature/issue<N>` を受け付けません。`codex --worktree` の worktree は detached HEAD なので割り当てられません（Issue #77）。herdr・claude の形は、Git の共通ディレクトリが本体の checkout の `.git` である場合だけ判定します。bare・`--separate-git-dir` の repository では拒否します。この2つの形の worktree は本体の checkout の中にあります。そのため、Claude Code の子が本体側の `CLAUDE.md` や設定も読み込む可能性があります（未確認）。
 
@@ -399,12 +399,12 @@ raw CLIによる迂回、対象の列挙漏れ、検査後に別プロセスが�
 
 - 協調的な仕組みで、意図的な迂回は防ぎません。
 - Codex では hook が効きません。
-- hook はシェルのすべての書き方を読み解けません。
 - GitHub の MCP ツールなど、Bash 以外の書き込み経路は対象外です。
-- `gh pr merge` の本文（merge commit）は対象外です。
+- `gh pr merge` の本文は対象外です。
 - `gh release`・`gh gist`・`gh discussion` は対象外です。
+- hook はシェルのすべての書き方を読み解けません。
 
-hook が読み解けない形のうち、`xargs`・`eval` などと hook 自体の異常は確認画面にします。
+`gh pr merge` の本文は、merge commit の message です。hook が読み解けない形のうち、`xargs`・`eval` などと hook 自体の異常は確認画面にします。
 
 ### 公開対策の受入範囲と残るリスク
 

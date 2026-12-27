@@ -145,15 +145,31 @@ class TextlintCheck(unittest.TestCase):
         tree = Path(self.tmp.name) / "tree"
         git(self.repo, "worktree", "add", "-q", "--detach", str(tree))
         lock = self.repo / GUARDED[3]
+        extra, exclude = lock.parent / "rules/extra.js", self.repo / ".git/info/exclude"
+
+        def add_rule(config=None, ignore=False):
+            extra.write_text("")
+            if config:
+                git(self.repo, "config", *config)
+            if ignore:
+                exclude.write_text("*.js\n")
+
         cases = {
             "linked worktree": ("not-main-worktree", tree / GUARDED[0], lambda: None),
             "edited lockfile": ("uncommitted-changes", None, lambda: lock.write_text("{}")),
-            # An extra file in the rules directory would be loaded too.
-            "added rule": ("uncommitted-changes", None, lambda: (lock.parent / "rules/extra.js").write_text("")),
+            # An extra file in the rules directory would be loaded too, even if git hides or ignores it.
+            "added rule": ("uncommitted-changes", None, add_rule),
+            "hidden added rule": ("uncommitted-changes", None, lambda: add_rule(("status.showUntrackedFiles", "no"))),
+            "ignored added rule": ("uncommitted-changes", None, lambda: add_rule(ignore=True)),
         }
         for name, (reason, script, prepare) in cases.items():
             with self.subTest(name):
-                git(self.repo, "checkout", "-q", "--", ".")  # each case starts from the committed files
+                # Each case starts from the committed files and config.
+                git(self.repo, "checkout", "-q", "--", ".")
+                extra.unlink(missing_ok=True)
+                exclude.write_text("")
+                subprocess.run(["git", "-C", str(self.repo), "config", "--unset", "status.showUntrackedFiles"],
+                               capture_output=True, check=False)
                 prepare()
                 out = self.run_check("a.md", script=script)
                 self.assertEqual((out.returncode, out.stdout, out.stderr), (3, "", f"textlint-check: {reason}\n"))
