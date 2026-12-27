@@ -18,7 +18,7 @@ ${XDG_STATE_HOME:-$HOME/.local/state}/ai-agent-workflow-lite/launch-gate/<task-i
 
 起動の前に承認を記録する手順はありません（Issue #138）。`reserve` は、使える承認が残っていなければ、1回分の自動の許可を記録して予約します。自動の許可の参照は `auto-<番号>` です。
 
-自動の許可は、タスクごとに `LAUNCH_LIMIT`（既定6）回までです。上限に達したら予約を断ります。ほかに使える承認がなければ、`stop.reason=limit_reached` を残します。`LAUNCH_LIMIT=0` にすると、自動の許可を使いません。従来どおり、記録した承認の範囲だけで起動します。
+自動の許可は、タスクごとに `LAUNCH_LIMIT`（既定6）回までです。上限に達したら予約を断ります。ほかに使える承認がなければ、`stop.reason=limit_reached` を残します。`LAUNCH_LIMIT=0` にすると、自動の許可を使わず、記録した承認の範囲だけで起動します。
 
 `LAUNCH_LIMIT` を変えるのはユーザーだけです。Root は上限を上げません。上限を超える起動は、ユーザーの承認を得て `approve` で記録します。上限の値は保存されず、呼び出しごとに環境変数から読みます。
 
