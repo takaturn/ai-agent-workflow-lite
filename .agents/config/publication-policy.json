@@ -5,6 +5,7 @@
     ".codex",
     ".claude/settings.json",
     ".agents/skills",
+    ".agents/docs",
     ".agents/config/publication-policy.json",
     ".agents/scripts/install-gitleaks-hook.py",
     ".agents/scripts/pre-push-gitleaks.py",
