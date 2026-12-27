@@ -3,11 +3,12 @@
 
 Installs the textlint pinned in .agents/tools/textlint into a temporary
 directory with `npm ci --ignore-scripts`, checks the given files once with
-.agents/config/textlintrc.json, prints one line per finding as
+.agents/config/textlintrc.json and the repository's own rules in
+.agents/tools/textlint/rules (Issue #141), prints one line per finding as
 `<file>:<line>:<rule> <message>`, and removes the temporary directory.
 
-It runs only from the main worktree with the script, the lockfile and the
-config as committed, so a child's worktree or uncommitted edits cannot change
+It runs only from the main worktree with the script, the lockfile, the rules
+and the config as committed, so a child's worktree or uncommitted edits cannot change
 what the allow rule in .claude/settings.json lets run.
 
 Exit 0 whether or not there are findings (the check is advice and changes no
@@ -26,8 +27,9 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT/'.agents/tools/textlint'
 TOOL_FILES = ('package.json', 'package-lock.json')
 CONFIG = ROOT/'.agents/config/textlintrc.json'
+RULES = TOOLS/'rules'
 GUARDED = ('.agents/scripts/textlint-check.py', '.agents/config/textlintrc.json',
-           *(f'.agents/tools/textlint/{n}' for n in TOOL_FILES))
+           *(f'.agents/tools/textlint/{n}' for n in TOOL_FILES), '.agents/tools/textlint/rules')
 # Both together stay under Claude Code's default 120 s Bash timeout.
 INSTALL_TIMEOUT, LINT_TIMEOUT = 60, 40
 # Secrets in the environment never reach npm or textlint; proxies and CA
@@ -86,7 +88,9 @@ def guard():
     git_dir, common = git('rev-parse', '--absolute-git-dir'), git('rev-parse', '--path-format=absolute', '--git-common-dir')
     if git_dir.returncode or common.returncode or git_dir.stdout.strip() != common.stdout.strip():
         return 'not-main-worktree'
-    changed = git('status', '--porcelain', '--', *GUARDED)
+    # textlint loads every rule file in the rules directory, so new files count even when
+    # untracked files are hidden by config or ignored by an exclude file.
+    changed = git('status', '--porcelain', '--untracked-files=all', '--ignored=matching', '--', *GUARDED)
     if changed.returncode or changed.stdout.strip():
         return 'uncommitted-changes'
     return None
@@ -110,7 +114,7 @@ def check(files, tmp):
     # Run through node so a noexec temporary directory does not stop it. The fetched
     # code runs here, so it gets an empty HOME instead of the user's dotfiles.
     cmd = ['node', str(tools/'node_modules/textlint/bin/textlint.js'), '--config', str(CONFIG),
-           '-f', 'json', '-o', str(out), *names]
+           '--rulesdir', str(RULES), '-f', 'json', '-o', str(out), *names]
     if run_quiet(cmd, tools, LINT_TIMEOUT, child_env(home)) is None or not out.exists():
         return None, 'textlint-error'
     try:

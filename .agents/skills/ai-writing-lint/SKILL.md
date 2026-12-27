@@ -16,12 +16,26 @@ description: Optional Root-only textlint check of Japanese text (preset-ai-writi
 
 ## 設定
 
-設定は `.agents/config/textlintrc.json` に置く。内容は ai-writing 1.7.0 の README の「推奨する組み合わせ」と同じにする。
+設定は `.agents/config/textlintrc.json` に置く。内容は ai-writing 1.7.0 の README の「推奨する組み合わせ」を基にする。
 
 - `preset-ja-technical-writing` を有効にする。
+- その `no-mix-dearu-desumasu` は、本文と箇条書きの両方にですます調を求める（Issue #141）。
 - `@textlint-ja/preset-ai-writing` を有効にし、`ai-tech-writing-guideline` を `severity: "info"` にする。
+- 自前の規則 `list-item-limits` を `.agents/tools/textlint/rules/` に置く（Issue #141）。
 
 依存は `.agents/tools/textlint/` のロックファイルで固定する。版を変えるときは、ロックファイルを作り直す変更を PR で行い、人が merge の前に差分を確かめる。
+
+## 文面のルール
+
+2026-12-27 にユーザーが決めた（Issue #141）。
+
+1. 1文は100字以内にする（`sentence-length` の既定）。
+2. 超えるときは箇条書きを考える。1項目は40字以内、1つの箇条書きは8項目までにする。
+3. それでも表せないときは、mermaid の図と文章を組み合わせる。
+
+2と3は、人が読むファイル（README.md など）に当てる。AGENTS.md や Skill のようにエージェントが読む文書には当てず、図も使わない。
+
+`list-item-limits` は2を数える。項目の字数は、項目の文とインラインのコードの字数とし、リンク先、コードブロック、入れ子の箇条書きは数えない。番号付きの箇条書きも数える。
 
 ## コマンド
 
@@ -43,5 +57,6 @@ textlint の指摘は Reviewer の指摘ではない。`review-findings` は読�
 
 1. 項目はルール名（出力の3つ目の欄）で分ける。textlint 15.8.0 では `ai-tech-writing-guideline` の `severity: "info"` が効かないため。
 2. `ai-tech-writing-guideline` は提案として扱い、理由を書かずに見送ってよい。
-3. ほかの指摘は、直すか、理由を1行で示して見送る。コードの識別子、引用、行番号の参照、誤検知、分けられない表の行やコマンドの `sentence-length` は見送ってよい。
-4. 公開する文や commit には textlint の出力を貼らない。指摘が0件でも、文章の質を確かめたとは報告しない。
+3. `list-item-limits` の指摘は、人が読むファイルでだけ扱い、ほかのファイルでは理由を書かずに見送ってよい。
+4. ほかの指摘は、直すか、理由を1行で示して見送る。コードの識別子、引用、行番号の参照、誤検知、分けられない表の行やコマンドの `sentence-length` は見送ってよい。
+5. 公開する文や commit には textlint の出力を貼らない。指摘が0件でも、文章の質を確かめたとは報告しない。

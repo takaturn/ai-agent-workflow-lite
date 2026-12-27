@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fixtures for textlint-check.py (Issue #127) with fake npm and node; no network or real textlint."""
+"""Fixtures for textlint-check.py (Issue #127) with fake npm and node, and the repository's own
+textlint rule against hand-made syntax trees (Issue #141); no network or real textlint."""
 import json
 import shutil
 import subprocess
@@ -9,8 +10,19 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+RULE = ".agents/tools/textlint/rules/list-item-limits.js"
 GUARDED = (".agents/scripts/textlint-check.py", ".agents/config/textlintrc.json",
-           ".agents/tools/textlint/package.json", ".agents/tools/textlint/package-lock.json")
+           ".agents/tools/textlint/package.json", ".agents/tools/textlint/package-lock.json", RULE)
+# Feeds a syntax tree on stdin to the rule the way textlint visits it and prints [line, message] pairs.
+RULE_HARNESS = """
+const rule = require(process.argv[1]);
+const reports = [];
+const handlers = rule({Syntax: {List: 'List', ListItem: 'ListItem'}, RuleError: function (m) { this.message = m; },
+                       report: (node, error) => reports.push([node.loc.start.line, error.message])});
+const walk = (node) => { if (handlers[node.type]) handlers[node.type](node); (node.children || []).forEach(walk); };
+walk(JSON.parse(require('fs').readFileSync(0, 'utf8')));
+console.log(JSON.stringify(reports));
+"""
 
 # Each fake records what it saw under $HOME (npm) or the fixture's record dir (node, whose HOME is replaced).
 FAKE_NPM = """#!/bin/sh
@@ -98,7 +110,8 @@ class TextlintCheck(unittest.TestCase):
         self.assertIn(f"HOME={tools.parent / 'home'}", node_env)
         args = (self.home / "node-args").read_text().splitlines()
         self.assertEqual(args[0], str(tools / "node_modules/textlint/bin/textlint.js"))
-        self.assertEqual(args[1:3], ["--config", str(self.repo / ".agents/config/textlintrc.json")])
+        self.assertEqual(args[1:5], ["--config", str(self.repo / ".agents/config/textlintrc.json"),
+                                     "--rulesdir", str(self.repo / ".agents/tools/textlint/rules")])
         self.assertEqual(args[-2:], [a, b])
         # The temporary install is removed, and nothing is installed next to the files.
         self.assertFalse(tools.parent.exists())
@@ -132,12 +145,31 @@ class TextlintCheck(unittest.TestCase):
         tree = Path(self.tmp.name) / "tree"
         git(self.repo, "worktree", "add", "-q", "--detach", str(tree))
         lock = self.repo / GUARDED[3]
+        extra, exclude = lock.parent / "rules/extra.js", self.repo / ".git/info/exclude"
+
+        def add_rule(config=None, ignore=False):
+            extra.write_text("")
+            if config:
+                git(self.repo, "config", *config)
+            if ignore:
+                exclude.write_text("*.js\n")
+
         cases = {
             "linked worktree": ("not-main-worktree", tree / GUARDED[0], lambda: None),
             "edited lockfile": ("uncommitted-changes", None, lambda: lock.write_text("{}")),
+            # An extra file in the rules directory would be loaded too, even if git hides or ignores it.
+            "added rule": ("uncommitted-changes", None, add_rule),
+            "hidden added rule": ("uncommitted-changes", None, lambda: add_rule(("status.showUntrackedFiles", "no"))),
+            "ignored added rule": ("uncommitted-changes", None, lambda: add_rule(ignore=True)),
         }
         for name, (reason, script, prepare) in cases.items():
             with self.subTest(name):
+                # Each case starts from the committed files and config.
+                git(self.repo, "checkout", "-q", "--", ".")
+                extra.unlink(missing_ok=True)
+                exclude.write_text("")
+                subprocess.run(["git", "-C", str(self.repo), "config", "--unset", "status.showUntrackedFiles"],
+                               capture_output=True, check=False)
                 prepare()
                 out = self.run_check("a.md", script=script)
                 self.assertEqual((out.returncode, out.stdout, out.stderr), (3, "", f"textlint-check: {reason}\n"))
@@ -148,6 +180,51 @@ class TextlintCheck(unittest.TestCase):
         self.assertEqual(out.returncode, 2)
         self.assertEqual(out.stderr, "textlint-check: not a file: nope.md\n")
         self.assertFalse((self.home / "npm-args").exists())
+
+
+def text(value, kind="Str"):
+    return {"type": kind, "value": value}
+
+
+def item(line, *children):
+    return {"type": "ListItem", "loc": {"start": {"line": line}}, "children": list(children)}
+
+
+def bullets(line, *items):
+    return {"type": "List", "loc": {"start": {"line": line}}, "children": list(items)}
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class ListItemLimits(unittest.TestCase):
+    def reports(self, *nodes):
+        out = subprocess.run(["node", "-e", RULE_HARNESS, str(ROOT / RULE)], capture_output=True, text=True, check=True,
+                             input=json.dumps({"type": "Document", "children": list(nodes)}))
+        return [tuple(r) for r in json.loads(out.stdout)]
+
+    def test_item_characters(self):
+        def para(*children):
+            return {"type": "Paragraph", "children": list(children)}
+
+        cases = {
+            # 40 characters pass and 41 do not; code spans count, link targets and line breaks do not.
+            "40 characters": ([para(text("あ" * 40))], []),
+            "41 characters": ([para(text("あ" * 39), text("ab", "Code"))], [(1, "箇条書きの1項目が41字あります（40字まで）。")]),
+            "link target": ([para({"type": "Link", "url": "https://example.invalid/" + "x" * 40,
+                                    "children": [text("い" * 40)]})], []),
+            "line break": ([para(text("う" * 20 + "\n" + "う" * 20))], []),
+            # A nested list and a code block are not the item's own text.
+            "nested list": ([para(text("え" * 30)), bullets(2, item(2, para(text("お" * 30))))], []),
+            "code block": ([para(text("か" * 30)), {"type": "CodeBlock", "value": "x" * 50}], []),
+        }
+        for name, (children, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.reports(bullets(1, item(1, *children))), expected)
+
+    def test_item_count(self):
+        para = {"type": "Paragraph", "children": [text("項目")]}
+        self.assertEqual(self.reports(bullets(1, *(item(1 + i, para) for i in range(8)))), [])
+        self.assertEqual(self.reports(bullets(1, *(item(1 + i, para) for i in range(9)))),
+                         [(1, "箇条書きの項目が9個あります（8個まで）。")])
 
 
 if __name__ == "__main__":
