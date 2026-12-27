@@ -31,7 +31,7 @@ CLI から **必要なときだけサブエージェントを起動し、その�
 
 [Issue #5 の公開記録](https://github.com/takaturn/ai-agent-workflow-lite/wiki/Issue-5-Two-Worker-Autonomous-Acceptance)には、次を記録しています。
 
-- Codex light 2体の同時working（別worktree・別Pane）
+- 別worktree・別PaneでのCodex light 2体の同時稼働
 - 個別成果検証
 - pair runnerのexit 0
 - ターン中断の分離

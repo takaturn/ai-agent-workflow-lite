@@ -19,7 +19,7 @@ description: Optional Root-only textlint check of Japanese text (preset-ai-writi
 設定は `.agents/config/textlintrc.json` に置く。内容は ai-writing 1.7.0 の README の「推奨する組み合わせ」を基にする。
 
 - `preset-ja-technical-writing` を有効にする。
-- その `no-mix-dearu-desumasu` は、本文も箇条書きもですます調を求める（Issue #141）。
+- その `no-mix-dearu-desumasu` は、本文と箇条書きの両方にですます調を求める（Issue #141）。
 - `@textlint-ja/preset-ai-writing` を有効にし、`ai-tech-writing-guideline` を `severity: "info"` にする。
 - 自前の規則 `list-item-limits` を `.agents/tools/textlint/rules/` に置く（Issue #141）。
 
